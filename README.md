@@ -1,12 +1,156 @@
-# Saraff.Twain.Aux
-Provides outproc interaction with a Saraff.Twain.NET.
+# Saraff.Twain.Aux 2.0
 
-![license: LGPL 3.0 or later](https://img.shields.io/badge/license-LGPL%203.0%20or%20later-blue?style=flat&logo=git) ![NuGet version](https://img.shields.io/nuget/v/Saraff.Twain.Aux.svg?style=flat&logo=nuget) ![NuGet downloads](https://img.shields.io/nuget/dt/Saraff.Twain.Aux.svg?style=flat&logo=nuget)
+Out-of-process bridge for [Saraff.Twain.NET](https://www.nuget.org/packages/Saraff.Twain) based on **StreamJsonRpc**, **Saraff.IoC** and **Saraff.Twain 1.0.34**.
 
-To install Saraff.Twain.Aux, run the following command in the [Package Manager Console](https://docs.nuget.org/docs/start-here/using-the-package-manager-console)
+A small `Host` executable owns the real `Twain32` object on a dedicated STA thread and exposes it to any client process over stdin/stdout JSON-RPC. This avoids TWAIN/DSM problems inside 64-bit, service, IIS or web processes.
+
+## Status
+
+Implemented:
+
+- JSON-RPC 2.0 transport (`LengthHeaderMessageHandler` + `SystemTextJsonFormatter`), protocol handshake and version checks.
+- Host/client sessions with `Saraff.IoC` 2.0.0; `AuxServiceSite` bridges `Twain32.Site` to the container.
+- Dedicated STA dispatcher with WinForms message pump and nested pumping for callbacks.
+- Native transfer over a named pipe (client-created server, ACL by user SID, BMP `bfSize` framing, TIFF EOF), automatic image materialization and memory fallback.
+- Memory transfer chunks (JSON/base64), assembler for uncompressed BMP and compressed/`MemFile` payloads, palette from the TWAIN capability, configurable limits.
+- File transfer with a client session directory, DACL for the client/host SIDs, path policy, cleanup and automatic file read/delete.
+- Custom `BmpImageHandler`/`TiffImageHandler` for `IStreamProvider`/`IImageHandler` extension points.
+- `SetPalette`/`ResetPalette`, `ShowUI`, `ParentWindowDto` (`Host`/`Desktop`/`Handle`).
+- Extended image info (`ExtImageInfo`) and a best-effort `CancelAcquireAsync`.
+- Async-first client API and obsolete `TwainAuxClientSync` facade.
+- Interactive-user host launch (`CreateProcessAsUser`) for services/non-interactive processes.
+- `ITwainHost`/`ITwainClientCallbacks` wire contracts and fake-engine tests.
+
+Validated locally against the virtual Saraff Screen DS: native BMP, memory and file transfers (1920x1080, 24 bpp). MemFile is unsupported by that source. x86 TWAIN 1.x and TWAIN 2.x acquisition are both verified by `scripts/test-x86-twain-modes.ps1`. Physical scanner, multi-page, real cross-user ACL, palette/UI validation remain. CI covers compilation and protocol tests only.
+
+## Requirements
+
+- Windows.
+- .NET Framework 4.8 or .NET 8 (`net8.0-windows`).
+- Saraff.Twain 1.0.34, Saraff.IoC 2.0.0.
+- Host and client must use the same `Saraff.Twain.Aux.Contracts` protocol version.
+
+### net48 and Saraff.IoC
+
+Saraff.IoC 2.0.0 ships a legacy `net40` asset, which NuGet selects for `net48` by default. That asset does not support the new registration/scopes API. The package ships `buildTransitive/Saraff.Twain.Aux.targets`, which injects the netstandard2.0 Saraff.IoC assembly for `net48` consumers. A normal `PackageReference Include="Saraff.Twain.Aux"` works; the source projects use the same workaround.
+
+## Projects
+
+| Project | Purpose |
+|---|---|
+| `src/Saraff.Twain.Aux.Contracts` | Wire DTOs, `ITwainHost`, `ITwainClientCallbacks`, protocol version, STJ defaults |
+| `src/Saraff.Twain.Aux` | Client, host endpoint, transports, DI composition, STA dispatcher, transfers |
+| `tests/Saraff.Twain.Aux.Tests` | Protocol, DI, transfer, conversion and file-policy tests |
+| `samples/Saraff.Twain.Aux.Sample.Host` | Minimal net48 host executable |
+| `samples/Saraff.Twain.Aux.Sample.Client` | Client handshake/info sample |
+
+## Host
+
+```csharp
+using Saraff.Twain.Aux.Host;
+
+[STAThread]
+private static void Main()
+{
+    TwainAuxHost.RunAsync(new HostOptions
+    {
+        TwainPackageVersion = "1.0.34"
+    }).GetAwaiter().GetResult();
+}
 ```
-PM> Install-Package Saraff.Twain.Aux
+
+`TwainAuxHost.RunAsync` creates the root `ServiceContainer`, the STA dispatcher, the real `Twain32`, registers `IStreamProvider`/`IImageHandler`, starts the JSON-RPC endpoint and sets `Twain32.Site` through `AuxServiceSite`.
+
+## Client
+
+```csharp
+await using var client = await TwainAuxClient.ConnectAsync(new TwainAuxClientOptions
+{
+    HostPath = @"C:\path\to\Saraff.Twain.Aux.Sample.Host.exe",
+    ConnectTimeout = TimeSpan.FromSeconds(15),
+    NativeFormat = NativeImageFormat.Bmp
+});
+
+client.TransferCompleted += (_, result) =>
+{
+    // result.Image / result.Data / result.FilePath / result.Error
+};
+
+await client.OpenDsmAsync();
+var sources = await client.GetSourcesAsync();
+await client.Host.SetDefaultSourceAsync(new SetSourceRequest { Index = 0 }, default);
+await client.OpenDataSourceAsync();
+await client.AcquireAsync(new AcquireRequest
+{
+    Mode = TransferMode.Native,
+    ShowUI = true,
+    Transfer = new TransferOptions { NativeFormat = NativeImageFormat.Bmp }
+});
 ```
-Also, you can see: 
-* [NuGet package of the Saraff.Twain.Aux](https://www.nuget.org/packages/Saraff.Twain.Aux/)
-* [Wiki of the Saraff.Twain.Aux](https://saraff-9eb1047a4beb4cef8506b29ba325bd5a.github.io/sarafftwainaux/)
+
+`TwainAuxClient.LastTransfer` contains the automatically assembled result. `TwainAuxClient.Sync` is a blocking compatibility facade (`[Obsolete]`).
+
+## Service / impersonation
+
+`TwainAuxClientOptions.LaunchMode` controls host launch:
+
+- `Auto` (default): interactive session -> current user; session 0/service -> interactive desktop user via `CreateProcessAsUser` (`winsta0\default`, WTS/explorer token).
+- `CurrentUser`: always launch as the current process user.
+- `InteractiveUser`: force the interactive user (useful for testing from a console).
+
+`FallbackToCurrentUser` is `false` by default: a service should fail clearly rather than start a host in session 0 where TWAIN UI cannot appear. Set it to `true` only for non-UI scenarios.
+
+The impersonation transport fixes the classic parent/child pipe-inheritance problem: parent pipe ends are non-inheritable and only child ends are passed to `CreateProcessAsUser`. The host is started on `winsta0\default` with `STARTF_USESTDHANDLES`.
+
+## Host bitness
+
+TWAIN drivers are bitness-specific. Build both host variants:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build-hosts.ps1
+```
+
+Then point `TwainAuxClientOptions.HostPath` to the `artifacts\hosts` directory; the client selects `x64` or `x86` by process bitness (or set an explicit executable path). `HostExecutableName` controls the executable name inside the architecture directory.
+
+## Transfer modes
+
+- **Native**: client creates a `NamedPipeServerStream` during `XferDone`; host writes BMP/TIFF through `IStreamProvider`; client reads BMP by `bfSize` (or TIFF to EOF) and materializes `Image`.
+- **Memory**: `SetupMemXfer`/`MemXfer` chunks over JSON (`byte[]` as base64); client assembles BMP or concatenates compressed/`MemFile` data; limits are configurable.
+- **MemFile**: chunks are concatenated and saved to a file in the session transfer directory; the result also exposes the bytes/image.
+- **File**: client proposes a path inside its session directory; host validates the path (`FileTransferPolicy`), writes the file and reports it; client reads/deletes it.
+
+## Images, palette and extended info
+
+Native transfer converts a packed DIB to BMP (`BmpImageHandler`) or TIFF (`TiffImageHandler`) before writing to the pipe. Memory transfer uses the palette from the `Palette` capability when available (8 bpp); otherwise it stores a grayscale palette. `XferDone` carries `ExtImageInfo` entries (values are base64 for byte arrays).
+
+## Cancellation
+
+`CancelAcquireAsync` sets an engine flag and is delivered through the next transfer event (`XferDone`, `MemXfer`, `SetupFileXfer`, ...). Saraff.Twain 1.0.34 does not expose a thread-agnostic cancel API, so an already-open modal DSM UI may need to be closed by the user.
+
+## Threading
+
+Saraff.Twain 1.0.34 enforces that every TWAIN operation runs on the thread that performed the first operation. The host routes all RPC methods through `StaDispatcher`; callbacks use `RunNestedUntil` so a client can call back into the host from an event handler. Do not call `Twain32` from the JSON-RPC thread.
+
+## Build and test
+
+```powershell
+dotnet build .\Saraff.Twain.Aux.sln
+dotnet test .\tests\Saraff.Twain.Aux.Tests\Saraff.Twain.Aux.Tests.csproj
+dotnet pack .\src\Saraff.Twain.Aux\Saraff.Twain.Aux.csproj -c Release
+```
+
+The local test project targets `net10.0-windows` because the development machine only has the .NET 10 runtime; the library itself builds for `net48` and `net8.0-windows`.
+
+## Manual validation
+
+See `docs/testing.md` for the scanner checklist and the elevated service/impersonation probe:
+
+```powershell
+.\scripts\test-scanner.ps1 -Mode native -Output C:\temp\scan.bmp
+.\scripts\test-x86-twain-modes.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\test-service-impersonation.ps1
+```
+
+## License
+
+LGPL-3.0-or-later. See `COPYING.txt` and `COPYING.LESSER.txt`.

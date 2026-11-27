@@ -1,0 +1,18 @@
+<Project>
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Deterministic>true</Deterministic>
+    <SignAssembly>true</SignAssembly>
+    <AssemblyOriginatorKeyFile>$(MSBuildThisFileDirectory)sign.snk</AssemblyOriginatorKeyFile>
+    <Authors>SARAFF</Authors>
+    <Company>SARAFF SOFTWARE</Company>
+    <Product>Saraff.Twain.Aux</Product>
+    <Copyright>Copyright © SARAFF 2011-2026</Copyright>
+    <PackageLicenseExpression>LGPL-3.0-or-later</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/saraff-9EB1047A4BEB4cef8506B29BA325BD5A/Saraff.Twain.Aux</RepositoryUrl>
+    <PackageRequireLicenseAcceptance>true</PackageRequireLicenseAcceptance>
+    <NoWarn>$(NoWarn);VSTHRD002;VSTHRD003;VSTHRD103;CS8767</NoWarn>
+  </PropertyGroup>
+</Project>

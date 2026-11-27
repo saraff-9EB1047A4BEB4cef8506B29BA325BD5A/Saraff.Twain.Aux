@@ -1,0 +1,14 @@
+<Project>
+  <!--
+    Saraff.IoC 2.0.0 has a legacy net40 asset that NuGet selects for net48,
+    but that asset does not support the new registration/scopes API.
+    The package references the netstandard2.0 asset with ExcludeAssets and
+    injects it for net48 consumers through this target.
+  -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <Reference Include="Saraff.IoC">
+      <HintPath>$(NuGetPackageRoot)saraff.ioc/2.0.0/lib/netstandard2.0/Saraff.IoC.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

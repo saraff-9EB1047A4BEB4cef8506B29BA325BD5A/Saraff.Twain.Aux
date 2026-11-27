@@ -1,0 +1,760 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
+using System.Security.Principal;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Saraff.Twain;
+using Saraff.Twain.Aux.Contracts;
+using Saraff.Twain.Aux.Host;
+using Saraff.Twain.Aux.Threading;
+using Saraff.Twain.Aux.Transfers;
+using TwEnumeration = Saraff.Twain.Twain32.Enumeration;
+using TwRange = Saraff.Twain.Twain32.Range;
+
+namespace Saraff.Twain.Aux.Host;
+
+/// <summary>
+/// Real TWAIN engine. All members must be invoked on the STA dispatcher thread.
+/// </summary>
+public sealed class Twain32Engine : ITwainEngine, IDisposable
+{
+    private readonly Twain32 _twain;
+    private readonly HostOptions _options;
+    private readonly TransferSession _transfer;
+    private readonly ITwainClientCallbacks _callbacks;
+    private readonly StaDispatcher _dispatcher;
+    private bool _dsmOpen;
+    private bool _sourceOpen;
+    private volatile bool _cancelRequested;
+    private bool _abort;
+    private int _imageIndex;
+    private int _chunkIndex;
+    private ImageInfoDto? _lastImageInfo;
+    private ExtImageInfoDto[] _lastExtImageInfo = Array.Empty<ExtImageInfoDto>();
+    private NativeWindow? _parentWindow;
+    private Form? _hostForm;
+    private FileTransferPolicy? _filePolicy;
+    private int _disposed;
+
+    public Twain32Engine(
+        Twain32 twain,
+        HostOptions options,
+        TransferSession transfer,
+        ITwainClientCallbacks callbacks,
+        StaDispatcher dispatcher)
+    {
+        this._twain = twain ?? throw new ArgumentNullException(nameof(twain));
+        this._options = options ?? throw new ArgumentNullException(nameof(options));
+        this._transfer = transfer ?? throw new ArgumentNullException(nameof(transfer));
+        this._callbacks = callbacks ?? throw new ArgumentNullException(nameof(callbacks));
+        this._dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
+
+        if (!string.IsNullOrWhiteSpace(options.DsmPath))
+        {
+            this._twain.DsmPath = options.DsmPath!;
+        }
+
+        this._twain.TwainStateChanged += this.OnTwainStateChanged;
+        this._twain.XferDone += this.OnXferDone;
+        this._twain.EndXfer += this.OnEndXfer;
+        this._twain.SetupMemXferEvent += this.OnSetupMemXfer;
+        this._twain.MemXferEvent += this.OnMemXfer;
+        this._twain.SetupFileXferEvent += this.OnSetupFileXfer;
+        this._twain.FileXferEvent += this.OnFileXfer;
+        this._twain.AcquireCompleted += this.OnAcquireCompleted;
+        this._twain.AcquireError += this.OnAcquireError;
+        this._twain.DeviceEvent += this.OnDeviceEvent;
+    }
+
+    public string? DsmPath
+    {
+        get => this._twain.DsmPath;
+        set => this._twain.DsmPath = value!;
+    }
+
+    public HostInfo GetHostInfo()
+    {
+        string? sid = null;
+        try
+        {
+            sid = WindowsIdentity.GetCurrent().User?.Value;
+        }
+        catch
+        {
+        }
+
+        return new HostInfo
+        {
+            ProtocolVersion = AuxProtocol.Version,
+            AuxVersion = typeof(Twain32Engine).Assembly.GetName().Version?.ToString() ?? "2.0.0",
+            TwainPackageVersion = this._options.TwainPackageVersion,
+            TwainAssemblyVersion = typeof(Twain32).Assembly.GetName().Version?.ToString() ?? string.Empty,
+            Bitness = IntPtr.Size == 8 ? "x64" : "x86",
+            UserSid = sid,
+            DsmPath = this._twain.DsmPath,
+            Features = AuxFeatures.NativeTransfer | AuxFeatures.MemoryTransfer | AuxFeatures.FileTransfer | AuxFeatures.MemFile | AuxFeatures.DeviceEvent | AuxFeatures.DsmPath
+        };
+    }
+
+    public void OpenDsm()
+    {
+        this._dsmOpen = this._twain.OpenDSM();
+    }
+
+    public void CloseDsm()
+    {
+        this._twain.CloseDSM();
+        this._dsmOpen = false;
+        this._sourceOpen = false;
+    }
+
+    public SourceInfo[] GetSources()
+    {
+        var count = this._twain.SourcesCount;
+        var result = new SourceInfo[count];
+        for (var index = 0; index < count; index++)
+        {
+            result[index] = new SourceInfo
+            {
+                Index = index,
+                ProductName = this.GetSourceProductName(index),
+                IsTwain2Compatible = this.GetIsSourceTwain2Compatible(index),
+                Identity = this.GetSourceIdentity(index)
+            };
+        }
+
+        return result;
+    }
+
+    public int GetDefaultSource() => this._twain.GetDefaultSource();
+
+    public void SetDefaultSource(int index) => this._twain.SetDefaultSource(index);
+
+    public bool SelectSource() => this._twain.SelectSource();
+
+    public bool OpenDataSource()
+    {
+        this._sourceOpen = this._twain.OpenDataSource();
+        return this._sourceOpen;
+    }
+
+    public bool CloseDataSource()
+    {
+        var result = this._twain.CloseDataSource();
+        this._sourceOpen = false;
+        return result;
+    }
+
+    public CapabilityValue GetCapability(CapabilityRequest request)
+    {
+        var capability = CapabilityValueMapper.ParseName(request.Name);
+        switch (request.Operation)
+        {
+            case CapabilityOperation.Get:
+                return CapabilityValueMapper.ToDto(this._twain.GetCap(capability));
+            case CapabilityOperation.GetCurrent:
+                return CapabilityValueMapper.ToDto(this._twain.GetCurrentCap(capability));
+            case CapabilityOperation.GetDefault:
+                return CapabilityValueMapper.ToDto(this._twain.GetDefaultCap(capability));
+            case CapabilityOperation.IsSupported:
+                return new CapabilityValue { Kind = CapabilityValueKind.Int, IntValue = (int)this._twain.IsCapSupported(capability) };
+            case CapabilityOperation.Reset:
+                this._twain.ResetCap(capability);
+                return new CapabilityValue { Kind = CapabilityValueKind.Null };
+            case CapabilityOperation.ResetAll:
+                this._twain.ResetAllCap();
+                return new CapabilityValue { Kind = CapabilityValueKind.Null };
+            default:
+                throw new NotSupportedException("Operation " + request.Operation + " is not a get operation.");
+        }
+    }
+
+    public void SetCapability(SetCapabilityRequest request)
+    {
+        var capability = CapabilityValueMapper.ParseName(request.Name);
+        var expectedType = CapabilityValueMapper.GetExpectedType(this._twain.Capabilities, request.Name);
+        var value = CapabilityValueMapper.FromDto(request.Value, expectedType);
+
+        if (value is TwRange range)
+        {
+            if (request.Operation == CapabilityOperation.SetConstraint)
+            {
+                this._twain.SetConstraintCap(capability, range);
+            }
+            else
+            {
+                this._twain.SetCap(capability, range);
+            }
+
+            return;
+        }
+
+        if (value is Array array)
+        {
+            var values = new object[array.Length];
+            for (var index = 0; index < array.Length; index++)
+            {
+                values[index] = array.GetValue(index)!;
+            }
+
+            if (request.Operation == CapabilityOperation.SetConstraint)
+            {
+                this._twain.SetConstraintCap(capability, values);
+            }
+            else
+            {
+                this._twain.SetCap(capability, values);
+            }
+
+            return;
+        }
+
+        if (value is null)
+        {
+            throw new ArgumentException("Capability value is required.", nameof(request));
+        }
+
+        if (request.Operation == CapabilityOperation.SetConstraint)
+        {
+            this._twain.SetConstraintCap(capability, value);
+        }
+        else
+        {
+            this._twain.SetCap(capability, value);
+        }
+    }
+
+    public void ResetCapability(string name) => this._twain.ResetCap(CapabilityValueMapper.ParseName(name));
+
+    public void ResetAllCapabilities() => this._twain.ResetAllCap();
+
+    public int IsCapabilitySupported(string name) => (int)this._twain.IsCapSupported(CapabilityValueMapper.ParseName(name));
+
+    public void Acquire(AcquireRequest request)
+    {
+        this._transfer.Format = request.Transfer?.NativeFormat ?? this._options.NativeFormat;
+        this._transfer.Reset();
+        this._cancelRequested = false;
+        this._abort = false;
+        this._imageIndex = 0;
+        this._chunkIndex = 0;
+        this._lastImageInfo = null;
+        this._lastExtImageInfo = Array.Empty<ExtImageInfoDto>();
+
+        this._twain.DisableAfterAcquire = request.DisableAfterAcquire;
+        this._twain.ShowUI = request.ShowUI;
+        this.ApplyParentWindow(request.ParentWindow);
+        this._filePolicy?.Cleanup();
+        this._filePolicy = new FileTransferPolicy(
+            request.Transfer?.TransferDirectory,
+            this._options.TransferDirectory,
+            request.Transfer?.ClientUserSid);
+
+        if (request.Mode != TransferMode.Auto)
+        {
+            this._twain.SetCap(TwCap.IXferMech, ToTwSx(request.Mode));
+        }
+
+        try
+        {
+            this._twain.Acquire();
+        }
+        catch (Exception exception)
+        {
+            this.InvokeCallback(
+                this._callbacks.OnAcquireErrorAsync(new AcquireErrorDto
+                {
+                    Error = new TwainErrorDto { Type = exception.GetType().FullName ?? "Exception", Message = exception.Message }
+                }),
+                Task.CompletedTask);
+            throw;
+        }
+        finally
+        {
+            this._transfer.Complete();
+        }
+    }
+
+    public void CancelAcquire()
+    {
+        this._cancelRequested = true;
+    }
+
+    public ImageInfoDto GetImageInfo() => this._lastImageInfo ?? new ImageInfoDto();
+
+    public ExtImageInfoDto[] GetExtImageInfo() => this._lastExtImageInfo;
+
+    public string GetSourceProductName(int index) => this._twain.GetSourceProductName(index);
+
+    public SourceIdentityDto GetSourceIdentity(int index)
+    {
+        var identity = this._twain.GetSourceIdentity(index);
+        return new SourceIdentityDto
+        {
+            Version = identity.Version?.Major ?? 0,
+            ProtocolMajor = identity.ProtocolVersion?.Major ?? 0,
+            ProtocolMinor = identity.ProtocolVersion?.Minor ?? 0,
+            Manufacturer = identity.Manufacturer,
+            Family = identity.Family,
+            ProductFamily = identity.Family,
+            ProductName = identity.Name
+        };
+    }
+
+    public bool GetIsSourceTwain2Compatible(int index) => this._twain.GetIsSourceTwain2Compatible(index);
+
+    public byte[] GetImageBytes(int index)
+    {
+        if (this._transfer.LastNativeBytes is not null)
+        {
+            return this._transfer.LastNativeBytes;
+        }
+
+        if (this._transfer.LastTransferUsedPipe || this._twain.ImageCount <= index)
+        {
+            return Array.Empty<byte>();
+        }
+
+        try
+        {
+            using var image = this._twain.GetImage(index);
+            using var stream = new MemoryStream();
+            image.Save(stream, image.RawFormat);
+            return stream.ToArray();
+        }
+        catch (Exception exception)
+        {
+            Trace.TraceError("Saraff.Twain.Aux: GetImageBytes failed: " + exception);
+            return Array.Empty<byte>();
+        }
+    }
+
+    public FileInfoDto GetImageFile(int index)
+        => this._transfer.LastFile ?? throw new NotSupportedException("The current transfer did not produce a file.");
+
+    public ColorPaletteDto GetPalette()
+    {
+        var palette = this._twain.Palette.Get() ?? this._twain.Palette.GetDefault();
+        if (palette is null)
+        {
+            throw new InvalidOperationException("The data source does not provide a palette.");
+        }
+
+        return new ColorPaletteDto { Entries = palette.Colors.Select(color => color.ToArgb()).ToArray() };
+    }
+
+    public ColorPaletteDto GetDefaultPalette()
+    {
+        var palette = this._twain.Palette.GetDefault();
+        return new ColorPaletteDto { Entries = palette.Colors.Select(color => color.ToArgb()).ToArray() };
+    }
+
+    public void SetPalette(ColorPaletteDto palette)
+    {
+        var current = this._twain.Palette.Get() ?? this._twain.Palette.GetDefault();
+        if (current is null)
+        {
+            throw new InvalidOperationException("The data source does not provide a palette.");
+        }
+
+        var colors = current.Colors;
+        var count = Math.Min(colors.Length, palette.Entries.Length);
+        for (var index = 0; index < count; index++)
+        {
+            colors[index] = Color.FromArgb(palette.Entries[index]);
+        }
+
+        this._twain.Palette.Set(current);
+    }
+
+    public void ResetPalette(ColorPaletteDto palette)
+    {
+        var current = this._twain.Palette.Get() ?? this._twain.Palette.GetDefault();
+        if (current is null)
+        {
+            throw new InvalidOperationException("The data source does not provide a palette.");
+        }
+
+        this._twain.Palette.Reset(current);
+    }
+
+    public HostState GetState() => new HostState
+    {
+        IsDsmOpen = this._dsmOpen,
+        IsSourceOpen = this._sourceOpen,
+        IsAcquiring = false,
+        ImageCount = this._twain.ImageCount,
+        DsmPath = this._twain.DsmPath
+    };
+
+    public void Dispose()
+    {
+        if (Interlocked.Increment(ref this._disposed) != 1)
+        {
+            return;
+        }
+
+        this._twain.TwainStateChanged -= this.OnTwainStateChanged;
+        this._twain.XferDone -= this.OnXferDone;
+        this._twain.EndXfer -= this.OnEndXfer;
+        this._twain.SetupMemXferEvent -= this.OnSetupMemXfer;
+        this._twain.MemXferEvent -= this.OnMemXfer;
+        this._twain.SetupFileXferEvent -= this.OnSetupFileXfer;
+        this._twain.FileXferEvent -= this.OnFileXfer;
+        this._twain.AcquireCompleted -= this.OnAcquireCompleted;
+        this._twain.AcquireError -= this.OnAcquireError;
+        this._twain.DeviceEvent -= this.OnDeviceEvent;
+        this._filePolicy?.Cleanup();
+        this._filePolicy = null;
+        this._parentWindow?.ReleaseHandle();
+        this._parentWindow = null;
+        if (this._hostForm is not null)
+        {
+            try
+            {
+                if (this._hostForm.InvokeRequired)
+                {
+                    this._hostForm.BeginInvoke((Action)(() => this._hostForm.Close()));
+                }
+                else
+                {
+                    this._hostForm.Close();
+                }
+            }
+            catch
+            {
+            }
+
+            this._hostForm = null;
+        }
+    }
+
+    private void ApplyParentWindow(ParentWindowDto? parentWindow)
+    {
+        if (parentWindow is null || parentWindow.Mode == ParentWindowMode.Host)
+        {
+            if (this._hostForm is null)
+            {
+                this._hostForm = new Form
+                {
+                    ShowInTaskbar = false,
+                    FormBorderStyle = FormBorderStyle.None,
+                    StartPosition = FormStartPosition.Manual,
+                    Location = new Point(-32000, -32000),
+                    Size = new Size(1, 1),
+                    Text = "Saraff.Twain.Aux host"
+                };
+                this._hostForm.Show();
+            }
+
+            this._twain.Parent = this._hostForm;
+            return;
+        }
+
+        if (parentWindow.Mode == ParentWindowMode.Desktop)
+        {
+            this._twain.Parent = null;
+            return;
+        }
+
+        if (parentWindow.Mode == ParentWindowMode.Handle && parentWindow.Handle != 0)
+        {
+            this._parentWindow?.ReleaseHandle();
+            this._parentWindow = NativeWindow.FromHandle(new IntPtr(parentWindow.Handle));
+            this._twain.Parent = this._parentWindow;
+        }
+    }
+
+    private static TwSX ToTwSx(TransferMode mode) => mode switch
+    {
+        TransferMode.Native => TwSX.Native,
+        TransferMode.Memory => TwSX.Memory,
+        TransferMode.MemFile => TwSX.MemFile,
+        TransferMode.File => TwSX.File,
+        _ => TwSX.Native
+    };
+
+    private void OnXferDone(object? sender, Twain32.XferDoneEventArgs e)
+    {
+        var index = this._imageIndex;
+        this._lastImageInfo = MapImageInfo(e.GetImageInfo());
+        try
+        {
+            this._lastExtImageInfo = MapExtImageInfo(e.GetExtImageInfo());
+        }
+        catch (Exception exception)
+        {
+            Trace.TraceWarning("Saraff.Twain.Aux: extended image info is not available: " + exception.Message);
+            this._lastExtImageInfo = Array.Empty<ExtImageInfoDto>();
+        }
+
+        var reply = this.InvokeCallback(
+            this._callbacks.OnXferDoneAsync(new XferDoneDto
+            {
+                ImageIndex = index,
+                ImageInfo = this._lastImageInfo,
+                ExtImageInfo = this._lastExtImageInfo
+            }),
+            new XferDoneReply { Cancel = true }) ?? new XferDoneReply { Cancel = true };
+
+        if (!reply.Cancel && !this._abort && !this._cancelRequested && reply.NativeSink is not null)
+        {
+            this._transfer.PendingSink = reply.NativeSink;
+        }
+        else
+        {
+            this._transfer.PendingSink = null;
+        }
+
+        e.Cancel = reply.Cancel || this._abort || this._cancelRequested;
+        this._imageIndex++;
+    }
+
+    private void OnEndXfer(object? sender, Twain32.EndXferEventArgs e)
+    {
+        this._transfer.Complete();
+        var reply = this.InvokeCallback(
+            this._callbacks.OnEndXferAsync(new EndXferDto
+            {
+                ImageIndex = Math.Max(0, this._imageIndex - 1),
+                Format = this._transfer.Format,
+                ByteCount = this._transfer.BytesWritten
+            }),
+            new EventReply()) ?? new EventReply();
+        e.Cancel = reply.Cancel || this._abort || this._cancelRequested;
+    }
+
+    private void OnSetupMemXfer(object? sender, Twain32.SetupMemXferEventArgs e)
+    {
+        var reply = this.InvokeCallback(
+            this._callbacks.OnSetupMemXferAsync(new SetupMemXferDto
+            {
+                ImageIndex = this._imageIndex,
+                ImageInfo = MapImageInfo(e.ImageInfo),
+                BufferSize = e.BufferSize,
+                Palette = this.TryGetPalette()
+            }),
+            new SetupMemXferReply { Cancel = this._cancelRequested }) ?? new SetupMemXferReply { Cancel = this._cancelRequested };
+        e.Cancel = reply.Cancel || this._abort || this._cancelRequested;
+    }
+
+    private void OnMemXfer(object? sender, Twain32.MemXferEventArgs e)
+    {
+        var chunk = e.ImageMemXfer;
+        var reply = this.InvokeCallback(
+            this._callbacks.OnMemXferAsync(new MemChunkDto
+            {
+                ImageIndex = this._imageIndex,
+                ChunkIndex = this._chunkIndex++,
+                XOffset = chunk.XOffset,
+                YOffset = chunk.YOffset,
+                Columns = chunk.Columns,
+                Rows = chunk.Rows,
+                BytesPerRow = chunk.BytesPerRow,
+                Compression = (int)chunk.Compression,
+                Data = chunk.ImageData
+            }),
+            new EventReply { Cancel = this._cancelRequested }) ?? new EventReply { Cancel = this._cancelRequested };
+        e.Cancel = reply.Cancel || this._abort || this._cancelRequested;
+    }
+
+    private void OnSetupFileXfer(object? sender, Twain32.SetupFileXferEventArgs e)
+    {
+        var reply = this.InvokeCallback(
+            this._callbacks.OnSetupFileXferAsync(new SetupFileXferDto { ImageIndex = this._imageIndex }),
+            new SetupFileXferReply { Cancel = this._cancelRequested }) ?? new SetupFileXferReply { Cancel = this._cancelRequested };
+        e.Cancel = reply.Cancel || this._abort || this._cancelRequested;
+        if (!e.Cancel && !string.IsNullOrWhiteSpace(reply.FileName))
+        {
+            e.FileName = reply.FileName!;
+        }
+
+        if (!e.Cancel && this._filePolicy is not null)
+        {
+            e.FileName = this._filePolicy.GetFilePath(this._imageIndex, e.FileName, null);
+        }
+    }
+
+    private void OnFileXfer(object? sender, Twain32.FileXferEventArgs e)
+    {
+        var file = e.ImageFileXfer;
+        this._transfer.LastFile = new FileInfoDto
+        {
+            FileName = file.FileName ?? string.Empty,
+            Format = file.Format.ToString(),
+            Size = file.FileName is not null && File.Exists(file.FileName) ? new FileInfo(file.FileName).Length : 0
+        };
+
+        var reply = this.InvokeCallback(
+            this._callbacks.OnFileXferAsync(new FileXferDto
+            {
+                ImageIndex = Math.Max(0, this._imageIndex - 1),
+                FileName = this._transfer.LastFile.FileName,
+                Format = this._transfer.LastFile.Format,
+                Size = this._transfer.LastFile.Size
+            }),
+            new EventReply()) ?? new EventReply();
+        e.Cancel = reply.Cancel || this._abort || this._cancelRequested;
+    }
+
+    private void OnAcquireCompleted(object? sender, EventArgs e)
+    {
+        this.InvokeCallback(
+            this._callbacks.OnAcquireCompletedAsync(new AcquireCompletedDto { ImageCount = this._twain.ImageCount }),
+            Task.CompletedTask);
+    }
+
+    private void OnAcquireError(object? sender, Twain32.AcquireErrorEventArgs e)
+    {
+        var exception = e.Exception;
+        this.InvokeCallback(
+            this._callbacks.OnAcquireErrorAsync(new AcquireErrorDto
+            {
+                Error = new TwainErrorDto
+                {
+                    Type = exception.GetType().FullName ?? "TwainException",
+                    Message = exception.Message
+                }
+            }),
+            Task.CompletedTask);
+    }
+
+    private void OnTwainStateChanged(object? sender, Twain32.TwainStateEventArgs e)
+    {
+        this.InvokeCallback(
+            this._callbacks.OnTwainStateChangedAsync(new TwainStateDto { Flags = (int)e.TwainState }),
+            Task.CompletedTask);
+    }
+
+    private void OnDeviceEvent(object? sender, Twain32.DeviceEventEventArgs e)
+    {
+        this.InvokeCallback(
+            this._callbacks.OnDeviceEventAsync(new DeviceEventDto
+            {
+                Event = (int)e.Event,
+                DeviceName = e.DeviceName,
+                BatteryMinutes = e.BatteryMinutes,
+                BatteryPercentAge = e.BatteryPercentAge,
+                PowerSupply = e.PowerSupply,
+                XResolution = (long)e.XResolution,
+                YResolution = (long)e.YResolution,
+                FlashUsed2 = (int)e.FlashUsed2,
+                AutomaticCapture = (int)e.AutomaticCapture,
+                TimeBeforeFirstCapture = (int)e.TimeBeforeFirstCapture,
+                TimeBetweenCaptures = (int)e.TimeBetweenCaptures
+            }),
+            Task.CompletedTask);
+    }
+
+    private T? InvokeCallback<T>(Task<T> task, T? fallback)
+    {
+        try
+        {
+            this.RunCallback(task);
+            return task.Result;
+        }
+        catch (Exception exception)
+        {
+            this._abort = true;
+            Trace.TraceError("Saraff.Twain.Aux: client callback failed: " + exception);
+            return fallback;
+        }
+    }
+
+    private void InvokeCallback(Task task, Task completed)
+    {
+        try
+        {
+            this.RunCallback(task);
+        }
+        catch (Exception exception)
+        {
+            this._abort = true;
+            Trace.TraceError("Saraff.Twain.Aux: client callback failed: " + exception);
+        }
+    }
+
+    private void RunCallback(Task task)
+    {
+        if (this._dispatcher.IsCurrent)
+        {
+            this._dispatcher.RunNestedUntil(task);
+        }
+        else
+        {
+            task.GetAwaiter().GetResult();
+        }
+    }
+
+    private ColorPaletteDto? TryGetPalette()
+    {
+        try
+        {
+            var palette = this._twain.Palette.Get() ?? this._twain.Palette.GetDefault();
+            if (palette is null)
+            {
+                return null;
+            }
+
+            return new ColorPaletteDto { Entries = palette.Colors.Select(color => color.ToArgb()).ToArray() };
+        }
+        catch (Exception exception)
+        {
+            Trace.TraceWarning("Saraff.Twain.Aux: palette is not available: " + exception.Message);
+            return null;
+        }
+    }
+
+    private static ExtImageInfoDto[] MapExtImageInfo(Twain32.ExtImageInfo? info)
+    {
+        if (info is null || info.Count == 0)
+        {
+            return Array.Empty<ExtImageInfoDto>();
+        }
+
+        var result = new List<ExtImageInfoDto>(info.Count);
+        for (var index = 0; index < info.Count; index++)
+        {
+            var item = info[index];
+            if (item is null)
+            {
+                continue;
+            }
+
+            string? value = null;
+            if (item.IsSuccess)
+            {
+                value = item.Value switch
+                {
+                    null => null,
+                    byte[] bytes => Convert.ToBase64String(bytes),
+                    _ => Convert.ToString(item.Value, System.Globalization.CultureInfo.InvariantCulture)
+                };
+            }
+
+            result.Add(new ExtImageInfoDto { InfoId = (int)item.InfoId, Value = value });
+        }
+
+        return result.ToArray();
+    }
+
+    private static ImageInfoDto MapImageInfo(Twain32.ImageInfo info) => new ImageInfoDto
+    {
+        Width = info.ImageWidth,
+        Length = info.ImageLength,
+        ImageWidth = info.ImageWidth,
+        ImageLength = info.ImageLength,
+        BitsPerPixel = info.BitsPerPixel,
+        SamplesPerPixel = info.BitsPerSample?.Length ?? 0,
+        Compression = (int)info.Compression,
+        PixelType = (int)info.PixelType,
+        PlanarChunky = info.Planar ? 1 : 0,
+        XResolution = info.XResolution,
+        YResolution = info.YResolution
+    };
+}

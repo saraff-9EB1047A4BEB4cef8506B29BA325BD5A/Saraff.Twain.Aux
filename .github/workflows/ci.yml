@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore
+        run: dotnet restore .\Saraff.Twain.Aux.sln
+
+      - name: Build
+        run: dotnet build .\Saraff.Twain.Aux.sln -c Release --no-restore
+
+      - name: Test
+        run: dotnet test .\tests\Saraff.Twain.Aux.Tests\Saraff.Twain.Aux.Tests.csproj -c Release --no-build
+
+      - name: Build x86/x64 hosts
+        run: powershell -ExecutionPolicy Bypass -File .\build-hosts.ps1 -Configuration Release
+
+      - name: Pack contracts
+        run: dotnet pack .\src\Saraff.Twain.Aux.Contracts\Saraff.Twain.Aux.Contracts.csproj -c Release --no-build -o artifacts
+
+      - name: Pack library
+        run: dotnet pack .\src\Saraff.Twain.Aux\Saraff.Twain.Aux.csproj -c Release --no-build -o artifacts
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: artifacts/*.nupkg

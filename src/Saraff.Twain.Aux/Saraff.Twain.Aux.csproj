@@ -1,0 +1,54 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net48;net8.0-windows</TargetFrameworks>
+    <AssemblyName>Saraff.Twain.Aux</AssemblyName>
+    <RootNamespace>Saraff.Twain.Aux</RootNamespace>
+    <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <IsPackable>true</IsPackable>
+    <PackageId>Saraff.Twain.Aux</PackageId>
+    <Version>2.0.0-alpha.1</Version>
+    <Description>Provides out-of-process interaction with Saraff.Twain.NET over JSON-RPC.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Saraff.Twain.Aux.Contracts\Saraff.Twain.Aux.Contracts.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="buildTransitive\Saraff.Twain.Aux.targets" Pack="true" PackagePath="buildTransitive\" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Saraff.Twain" />
+    <PackageReference Include="StreamJsonRpc" />
+    <PackageReference Include="MessagePack" PrivateAssets="all" />
+    <PackageReference Include="System.Text.Json" />
+    <PackageReference Include="System.IO.Pipelines" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" PrivateAssets="all" />
+    <PackageReference Include="System.Resources.Extensions" />
+    <PackageReference Include="Microsoft.Bcl.AsyncInterfaces" />
+    <PackageReference Include="System.Reflection.DispatchProxy" />
+    <!--
+      Saraff.IoC 2.0.0 ships a legacy net40 asset. NuGet prefers it for net48,
+      so we explicitly reference the netstandard2.0 asset instead.
+    -->
+    <PackageReference Include="Saraff.IoC" GeneratePathProperty="true" ExcludeAssets="compile;runtime" />
+    <Reference Include="Saraff.IoC">
+      <HintPath>$(PkgSaraff_IoC)\lib\netstandard2.0\Saraff.IoC.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0-windows'">
+    <PackageReference Include="Saraff.IoC" />
+  </ItemGroup>
+</Project>

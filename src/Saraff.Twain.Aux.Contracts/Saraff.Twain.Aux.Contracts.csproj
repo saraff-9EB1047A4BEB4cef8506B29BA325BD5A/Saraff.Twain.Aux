@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <AssemblyName>Saraff.Twain.Aux.Contracts</AssemblyName>
+    <RootNamespace>Saraff.Twain.Aux.Contracts</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <PackageId>Saraff.Twain.Aux.Contracts</PackageId>
+    <Version>2.0.0-alpha.1</Version>
+    <Description>Wire contracts for Saraff.Twain.Aux.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.Text.Json" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+</Project>

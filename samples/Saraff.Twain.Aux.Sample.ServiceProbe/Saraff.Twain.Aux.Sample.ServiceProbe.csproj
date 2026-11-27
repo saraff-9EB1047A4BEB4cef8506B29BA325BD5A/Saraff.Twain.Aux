@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>Saraff.Twain.Aux.Sample.ServiceProbe</AssemblyName>
+    <RootNamespace>Saraff.Twain.Aux.Sample.ServiceProbe</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Saraff.Twain.Aux\Saraff.Twain.Aux.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Saraff.IoC" GeneratePathProperty="true" ExcludeAssets="compile;runtime" />
+    <Reference Include="Saraff.IoC">
+      <HintPath>$(PkgSaraff_IoC)\lib\netstandard2.0\Saraff.IoC.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

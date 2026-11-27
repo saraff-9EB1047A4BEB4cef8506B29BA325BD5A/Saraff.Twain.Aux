@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- Local SDK is .NET 10. CI will also build the sample for net8.0-windows. -->
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>Saraff.Twain.Aux.Sample.Client</AssemblyName>
+    <RootNamespace>Saraff.Twain.Aux.Sample.Client</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Saraff.Twain.Aux\Saraff.Twain.Aux.csproj" />
+  </ItemGroup>
+</Project>

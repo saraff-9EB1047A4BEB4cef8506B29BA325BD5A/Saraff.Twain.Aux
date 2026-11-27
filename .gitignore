@@ -1,0 +1,11 @@
+.vs/
+.vscode/
+bin/
+obj/
+*.user
+*.suo
+TestResults/
+coverage/
+artifacts/
+*.nupkg
+*.snupkg
