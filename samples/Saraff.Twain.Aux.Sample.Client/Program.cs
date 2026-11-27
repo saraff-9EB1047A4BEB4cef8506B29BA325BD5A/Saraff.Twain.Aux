@@ -34,6 +34,7 @@ internal static class Program
         Console.WriteLine("Bitness:           " + client.Info.Bitness);
         Console.WriteLine("DsmPath:           " + (client.Info.DsmPath ?? "<default>"));
         Console.WriteLine("Features:          " + client.Info.Features);
+        Console.WriteLine("TIFF codecs:       " + string.Join(", ", client.Info.TiffCompressions.Select(item => item.Name)));
 
         if (options.Command == "list")
         {
@@ -120,6 +121,7 @@ internal static class Program
                         Transfer = new TransferOptions
                         {
                             NativeFormat = options.Format,
+                            TiffCompression = options.Compression,
                             TransferDirectory = options.OutputDirectory
                         }
                     }, timeout.Token);
@@ -143,6 +145,7 @@ internal static class Program
                 }
 
                 Console.WriteLine("Transfer: mode=" + result.Mode + " format=" + result.Format +
+                                  " pages=" + result.PageCount +
                                   " bytes=" + (result.Data?.LongLength ?? 0) +
                                   " file=" + (result.FilePath ?? "<none>"));
                 if (result.Image is not null)
@@ -219,6 +222,9 @@ internal static class Program
                 case "--format":
                     options.Format = ParseFormat(args[++index]);
                     break;
+                case "--compression":
+                    options.Compression = args[++index];
+                    break;
                 case "--no-ui":
                     options.ShowUI = false;
                     break;
@@ -248,6 +254,8 @@ internal static class Program
     {
         "native" => TransferMode.Native,
         "memory" => TransferMode.Memory,
+        "memtiff" or "tiff" => TransferMode.MemoryTiff,
+        "multipagetiff" or "memtiffmulti" => TransferMode.MemoryMultipageTiff,
         "memfile" => TransferMode.MemFile,
         "file" => TransferMode.File,
         _ => TransferMode.Native
@@ -272,6 +280,8 @@ internal static class Program
         public TransferMode Mode { get; set; } = TransferMode.Native;
 
         public NativeImageFormat Format { get; set; } = NativeImageFormat.Bmp;
+
+        public string? Compression { get; set; }
 
         public bool ShowUI { get; set; } = true;
 

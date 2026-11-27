@@ -33,4 +33,12 @@ public sealed class HostOptions
     public bool EnableDeviceEvents { get; set; } = true;
 
     public bool MaterializeImages { get; set; } = true;
+
+    public string? CodecPluginDirectory { get; set; }
+
+    public bool EnableCodecPlugins { get; set; } = true;
+
+    public bool AllowCodecOverrides { get; set; }
+
+    public bool ContinueOnCodecPluginError { get; set; }
 }

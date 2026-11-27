@@ -21,13 +21,13 @@ Implemented:
 - Interactive-user host launch (`CreateProcessAsUser`) for services/non-interactive processes.
 - `ITwainHost`/`ITwainClientCallbacks` wire contracts and fake-engine tests.
 
-Validated locally against the virtual Saraff Screen DS: native BMP, memory and file transfers (1920x1080, 24 bpp). MemFile is unsupported by that source. x86 TWAIN 1.x and TWAIN 2.x acquisition are both verified by `scripts/test-x86-twain-modes.ps1`. Physical scanner, multi-page, real cross-user ACL, palette/UI validation remain. CI covers compilation and protocol tests only.
+Validated locally against the virtual Saraff Screen DS: native BMP, memory, MemoryTiff (NONE/LZW/DEFLATE), MemoryMultipageTiff and file transfers (1920x1080, 24 bpp). MemFile is unsupported by that source. Multi-page TIFF and external codec plugins are covered by tests. x86 TWAIN 1.x/2.x acquisition is verified by scripts/test-x86-twain-modes.ps1. Physical scanner multi-page, real cross-user ACL, palette/UI validation remain.
 
 ## Requirements
 
 - Windows.
 - .NET Framework 4.8 or .NET 8 (`net8.0-windows`).
-- Saraff.Twain 1.0.34, Saraff.IoC 2.0.0.
+- Saraff.Twain 1.0.34, Saraff.IoC 2.0.0, Saraff.Tiff 2.1.0.
 - Host and client must use the same `Saraff.Twain.Aux.Contracts` protocol version.
 
 ### net48 and Saraff.IoC
@@ -116,8 +116,42 @@ Then point `TwainAuxClientOptions.HostPath` to the `artifacts\hosts` directory; 
 
 - **Native**: client creates a `NamedPipeServerStream` during `XferDone`; host writes BMP/TIFF through `IStreamProvider`; client reads BMP by `bfSize` (or TIFF to EOF) and materializes `Image`.
 - **Memory**: `SetupMemXfer`/`MemXfer` chunks over JSON (`byte[]` as base64); client assembles BMP or concatenates compressed/`MemFile` data; limits are configurable.
+- **MemoryTiff**: TWAIN uses `TwSX.Memory`; the host collects uncompressed chunky chunks, assembles TIFF (`Saraff.Tiff 2.1.0`) and sends it through a named pipe negotiated in `SetupMemXfer`. The client finalizes the result at `XferDone`; `AcquireCompleted` is the end of the whole acquisition. One TIFF per image in the first version.
+- **MemoryMultipageTiff**: same as MemoryTiff, but the host keeps all pages and writes one multi-page TIFF at `AcquireCompleted`. `XferDone` finalizes only the current page; `TransferResult.PageCount` reports the number of pages.
 - **MemFile**: chunks are concatenated and saved to a file in the session transfer directory; the result also exposes the bytes/image.
 - **File**: client proposes a path inside its session directory; host validates the path (`FileTransferPolicy`), writes the file and reports it; client reads/deletes it.
+
+## TIFF compression
+
+Host-side compression is available for `MemoryTiff` and `MemoryMultipageTiff`. The host reports supported codecs in `HostInfo.TiffCompressions` (built-in `NONE`, `PACKBITS`, `LZW`, `ADOBE_DEFLATE`, `DEFLATE`, plus external plugins).
+
+```csharp
+await client.AcquireAsync(new AcquireRequest
+{
+    Mode = TransferMode.MemoryTiff,
+    Transfer = new TransferOptions { TiffCompression = "LZW" }
+});
+```
+
+- `null`/empty compression -> no compression (`NONE`).
+- Unknown/unsupported codec -> `NotSupportedException`.
+- The client can pre-validate against `client.Info.TiffCompressions`.
+- `TransferResult.TiffCompression` reports the selected codec.
+
+### External codec plugins
+
+Copy plugin assemblies implementing `Saraff.Tiff.Core.ITiffCompressionCodec` into a `plugins` directory next to the host executable (or set `HostOptions.CodecPluginDirectory`). The host scans the directory, registers codec types in `Saraff.IoC` and resolves them with constructor injection; **no host rebuild is required**.
+
+- `HostOptions.EnableCodecPlugins` (default `true`).
+- `HostOptions.AllowCodecOverrides` (default `false`).
+- `HostOptions.ContinueOnCodecPluginError` (default `false`).
+- Do not copy `Saraff.Tiff.dll`/`Saraff.Twain.Aux.dll` into the plugins directory; the host assemblies are used.
+- Custom codecs appear in `HostInfo.TiffCompressions` with `IsBuiltIn=false`.
+
+## MemoryTiff limitations
+
+TWAIN source MemXfer chunks must still be uncompressed (`TwCompression.None`) and chunky; the host does not decode compressed TWAIN chunks. Compression is applied by the host when writing TIFF. Supported bpp: 8/16/24/32/48/64. TIFF is written to a seekable `MemoryStream`/temp file and then copied to the pipe. MemoryMultipageTiff keeps all pages until AcquireCompleted and sends one final TIFF.
+
 
 ## Images, palette and extended info
 
@@ -147,6 +181,7 @@ See `docs/testing.md` for the scanner checklist and the elevated service/imperso
 
 ```powershell
 .\scripts\test-scanner.ps1 -Mode native -Output C:\temp\scan.bmp
+.\scripts\test-scanner.ps1 -Mode memtiff -Compression LZW -Output C:\temp\scan-lzw.tif
 .\scripts\test-x86-twain-modes.ps1
 powershell -ExecutionPolicy Bypass -File .\scripts\test-service-impersonation.ps1
 ```

@@ -36,6 +36,21 @@ The x64 host was validated against the virtual `Saraff Screen DS`:
 - MemFile is not supported by this source (`Data parameter out of range` when setting `IXferMech`).
 - x86 TWAIN 1.x/2.x acquisition is verified by the probe above.
 
+## MemoryTiff checklist
+
+MemoryTiff uses TwSX.Memory with host-side TIFF assembly:
+
+- SetupMemXfer: the client creates a named pipe and returns NativeSink; host validates Compression=None and chunky layout.
+- MemXfer: the host accumulates chunks; no chunk data is sent to the client.
+- XferDone: host assembles TIFF (Saraff.Tiff 2.1.0), writes it to the pipe and calls OnMemTiffCompleted; client materializes the image.
+- AcquireCompleted: in MemoryMultipageTiff the host finalizes one multi-page TIFF, asks the client to start reading, writes it to the pipe and calls OnMemTiffCompleted; in single-page mode it is only the end of the acquisition.
+
+The host can compress the output TIFF with built-in Saraff.Tiff codecs (NONE, PACKBITS, LZW, ADOBE_DEFLATE, DEFLATE) or external codec plugins. Source MemXfer chunks must still be uncompressed and chunky (8/16/24/32/48/64 bpp). Compressed and planar sources must use the standard chunked Memory mode.
+
+## Codec plugins
+
+External codecs implement Saraff.Tiff.Core.ITiffCompressionCodec. Copy plugin DLLs to the plugins directory next to the host executable (or set HostOptions.CodecPluginDirectory). They are registered in Saraff.IoC, resolved with constructor injection and appear in HostInfo.TiffCompressions without rebuilding the host. See CodecPluginLoaderTests/Saraff.Twain.Aux.TestCodecPlugin for a diagnostic sample and samples/Saraff.Twain.Aux.Sample.CodecPlugin for a standard JPEG codec built on BitMiracle.LibTiff.NET.
+
 ## Scanner checklist
 
 Build the hosts first:
@@ -57,6 +72,11 @@ Scan each mode (use `--no-ui` for automatic feeding where the driver supports it
 .\scripts\test-scanner.ps1 -Mode native -Format bmp -Output C:\temp\scan-native.bmp
 .\scripts\test-scanner.ps1 -Mode native -Format tiff -Output C:\temp\scan-native.tif
 .\scripts\test-scanner.ps1 -Mode memory -Output C:\temp\scan-memory.bmp
+.\scripts\test-scanner.ps1 -Mode memtiff -Output C:\temp\scan-memtiff.tif
+.\scripts\test-scanner.ps1 -Mode memtiff -Compression LZW -Output C:\temp\scan-lzw.tif
+.\scripts\test-scanner.ps1 -Mode memtiff -Compression DEFLATE -Output C:\temp\scan-deflate.tif
+.\scripts\test-scanner.ps1 -Mode multipagetiff -Compression LZW -Output C:\temp\scan-multipage-lzw.tif
+.\scripts\test-scanner.ps1 -Mode multipagetiff -Output C:\temp\scan-multipage.tif
 .\scripts\test-scanner.ps1 -Mode memfile -Output C:\temp\scan-memfile.bin
 .\scripts\test-scanner.ps1 -Mode file -Output C:\temp\scan-file.bin
 ```

@@ -1,0 +1,14 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net48;net8.0-windows</TargetFrameworks>
+    <AssemblyName>Saraff.Twain.Aux.Sample.CodecPlugin</AssemblyName>
+    <RootNamespace>Saraff.Twain.Aux.Sample.CodecPlugin</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Saraff.Tiff" />
+    <PackageReference Include="BitMiracle.LibTiff.NET" />
+  </ItemGroup>
+</Project>

@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Saraff.Twain.Aux.Contracts;
@@ -104,6 +105,12 @@ public sealed class TwainAuxClient : IAsyncDisposable
     {
         add => this._session.Callbacks.MemXfer += value;
         remove => this._session.Callbacks.MemXfer -= value;
+    }
+
+    public event EventHandler<MemTiffCompletedDto>? MemTiffCompleted
+    {
+        add => this._session.Callbacks.MemTiffCompleted += value;
+        remove => this._session.Callbacks.MemTiffCompleted -= value;
     }
 
     public event EventHandler<SetupFileXferEventArgs>? SetupFileXfer
@@ -259,8 +266,45 @@ public sealed class TwainAuxClient : IAsyncDisposable
             throw new ArgumentNullException(nameof(request));
         }
 
+        if (request.Mode == TransferMode.MemoryTiff && (this.Info.Features & AuxFeatures.MemoryTiff) == 0)
+        {
+            throw new NotSupportedException("The host does not support TransferMode.MemoryTiff.");
+        }
+
+        if (request.Mode == TransferMode.MemoryMultipageTiff &&
+            (this.Info.Features & AuxFeatures.MemoryMultipageTiff) == 0)
+        {
+            throw new NotSupportedException("The host does not support TransferMode.MemoryMultipageTiff.");
+        }
+
+        ValidateTiffCompression(request);
+
         this._session.Coordinator.BeginAcquire(request);
         return this.Host.AcquireAsync(request, cancellationToken);
+    }
+
+    private void ValidateTiffCompression(AcquireRequest request)
+    {
+        if (request.Mode != TransferMode.MemoryTiff && request.Mode != TransferMode.MemoryMultipageTiff)
+        {
+            return;
+        }
+
+        var requested = request.Transfer?.TiffCompression;
+        if (string.IsNullOrWhiteSpace(requested))
+        {
+            return;
+        }
+
+        var found = this.Info.TiffCompressions.Any(info =>
+            string.Equals(info.Name, requested, StringComparison.OrdinalIgnoreCase) ||
+            int.TryParse(requested, out var id) && info.Id == id);
+        if (!found)
+        {
+            throw new NotSupportedException(
+                "TIFF compression is not supported by the host: " + requested + ". Supported: " +
+                string.Join(", ", this.Info.TiffCompressions.Select(info => info.Name)) + ".");
+        }
     }
 
     public Task CancelAcquireAsync(CancellationToken cancellationToken = default)

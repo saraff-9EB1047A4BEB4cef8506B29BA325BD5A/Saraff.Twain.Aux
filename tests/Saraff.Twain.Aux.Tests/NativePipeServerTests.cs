@@ -22,7 +22,7 @@ public sealed class NativePipeServerTests
             await client.WriteAsync(bmp, 0, bmp.Length);
             await client.FlushAsync();
 
-            var result = await server.ReadTask;
+            var result = await server.StartRead();
             Assert.Null(result.Error);
             Assert.NotNull(result.Data);
             Assert.Equal(bmp.Length, result.Data!.Length);

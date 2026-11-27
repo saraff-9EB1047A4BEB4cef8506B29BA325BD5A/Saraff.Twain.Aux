@@ -74,6 +74,10 @@ public interface ITwainClientCallbacks
 
     Task<EventReply> OnMemXferAsync(MemChunkDto dto);
 
+    Task OnMemTiffCompletedAsync(MemTiffCompletedDto dto);
+
+    Task OnMemMultipageTiffReadyAsync(MemTiffReadyDto dto);
+
     Task<SetupFileXferReply> OnSetupFileXferAsync(SetupFileXferDto dto);
 
     Task<EventReply> OnFileXferAsync(FileXferDto dto);

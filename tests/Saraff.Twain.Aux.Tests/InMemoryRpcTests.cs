@@ -90,6 +90,43 @@ public sealed class InMemoryRpcTests
         await dispatcher.DisposeAsync();
     }
 
+    [Fact]
+    public async Task UnsupportedTiffCompressionIsRejectedBeforeAcquire()
+    {
+        var pair = InMemoryTransport.CreatePair();
+        var dispatcher = new StaDispatcher();
+        dispatcher.Start();
+
+        var hostTask = AuxHostEndpoint.RunAsync(
+            pair.Server,
+            callbacks => new FakeTwainEngine(callbacks, dispatcher),
+            dispatcher,
+            new HostOptions(),
+            CancellationToken.None);
+
+        var client = await TwainAuxClient.ConnectAsync(new TwainAuxClientOptions
+        {
+            TransportFactory = () => pair.Client,
+            ConnectTimeout = TimeSpan.FromSeconds(10)
+        });
+
+        try
+        {
+            await Assert.ThrowsAsync<NotSupportedException>(() => client.AcquireAsync(new AcquireRequest
+            {
+                Mode = TransferMode.MemoryTiff,
+                Transfer = new TransferOptions { TiffCompression = "JPEG" }
+            }));
+        }
+        finally
+        {
+            await client.DisposeAsync();
+        }
+
+        await WaitForHostAsync(hostTask);
+        await dispatcher.DisposeAsync();
+    }
+
     private static async Task WaitForHostAsync(Task hostTask)
     {
         var completed = await Task.WhenAny(hostTask, Task.Delay(TimeSpan.FromSeconds(10)));

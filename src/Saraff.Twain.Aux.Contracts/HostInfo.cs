@@ -11,6 +11,15 @@ public sealed class HelloRequest
     public string? TransferDirectory { get; set; }
 }
 
+public sealed class TiffCompressionInfo
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; } = string.Empty;
+
+    public bool IsBuiltIn { get; set; }
+}
+
 public sealed class HostInfo
 {
     public string ProtocolVersion { get; set; } = AuxProtocol.Version;
@@ -28,6 +37,8 @@ public sealed class HostInfo
     public string? DsmPath { get; set; }
 
     public AuxFeatures Features { get; set; }
+
+    public TiffCompressionInfo[] TiffCompressions { get; set; } = System.Array.Empty<TiffCompressionInfo>();
 }
 
 public sealed class SourceInfo

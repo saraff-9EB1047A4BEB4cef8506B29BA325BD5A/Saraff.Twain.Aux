@@ -42,6 +42,8 @@ public sealed class SetupMemXferEventArgs : EventArgs
     public bool Cancel { get; set; }
 
     public uint? BufferSize { get; set; }
+
+    public NativeSinkDto? NativeSink { get; set; }
 }
 
 public sealed class MemXferEventArgs : EventArgs
@@ -93,6 +95,8 @@ public sealed class TwainClientCallbacks : ITwainClientCallbacks
     public event EventHandler<SetupMemXferEventArgs>? SetupMemXfer;
 
     public event EventHandler<MemXferEventArgs>? MemXfer;
+
+    public event EventHandler<MemTiffCompletedDto>? MemTiffCompleted;
 
     public event EventHandler<SetupFileXferEventArgs>? SetupFileXfer;
 
@@ -148,7 +152,8 @@ public sealed class TwainClientCallbacks : ITwainClientCallbacks
         return new SetupMemXferReply
         {
             Cancel = args.Cancel,
-            BufferSize = args.BufferSize
+            BufferSize = args.BufferSize,
+            NativeSink = args.NativeSink
         };
     }
 
@@ -162,6 +167,24 @@ public sealed class TwainClientCallbacks : ITwainClientCallbacks
 
         this.MemXfer?.Invoke(this, args);
         return new EventReply { Cancel = args.Cancel };
+    }
+
+    public async Task OnMemTiffCompletedAsync(MemTiffCompletedDto dto)
+    {
+        if (this.Coordinator is not null)
+        {
+            await this.Coordinator.OnMemTiffCompletedAsync(dto).ConfigureAwait(false);
+        }
+
+        this.MemTiffCompleted?.Invoke(this, dto);
+    }
+
+    public async Task OnMemMultipageTiffReadyAsync(MemTiffReadyDto dto)
+    {
+        if (this.Coordinator is not null)
+        {
+            await this.Coordinator.OnMemMultipageTiffReadyAsync(dto).ConfigureAwait(false);
+        }
     }
 
     public async Task<SetupFileXferReply> OnSetupFileXferAsync(SetupFileXferDto dto)

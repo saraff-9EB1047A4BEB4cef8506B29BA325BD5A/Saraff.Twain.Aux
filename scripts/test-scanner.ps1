@@ -1,11 +1,12 @@
 param(
     [string]$HostPath = "$PSScriptRoot\..\artifacts\hosts\x64\Saraff.Twain.Aux.Sample.Host.exe",
-    [ValidateSet("native", "memory", "memfile", "file")]
+    [ValidateSet("native", "memory", "memtiff", "multipagetiff", "memfile", "file")]
     [string]$Mode = "native",
     [ValidateSet("bmp", "tiff")]
     [string]$Format = "bmp",
     [int]$Source = 0,
     [string]$Output,
+    [string]$Compression,
     [switch]$NoUi
 )
 
@@ -24,6 +25,9 @@ if ($NoUi) {
 }
 if ($Output) {
     $arguments += @("--output", $Output)
+}
+if ($Compression) {
+    $arguments += @("--compression", $Compression)
 }
 
 & $client @arguments

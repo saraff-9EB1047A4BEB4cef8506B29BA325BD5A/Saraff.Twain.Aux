@@ -13,23 +13,47 @@ namespace Saraff.Twain.Aux.Transfers;
 public sealed class NativePipeServer : IAsyncDisposable
 {
     private readonly NamedPipeServerStream _server;
+    private readonly NativeImageFormat _format;
+    private readonly long _maxBytes;
+    private readonly int _timeoutMs;
+    private Task<TransferResult>? _readTask;
 
-    private NativePipeServer(NamedPipeServerStream server, NativeSinkDto sink)
+    private NativePipeServer(
+        NamedPipeServerStream server,
+        NativeSinkDto sink,
+        NativeImageFormat format,
+        long maxBytes,
+        int timeoutMs,
+        bool startRead = true)
     {
         this._server = server;
         this.Sink = sink;
+        this._format = format;
+        this._maxBytes = maxBytes;
+        this._timeoutMs = timeoutMs;
     }
 
     public NativeSinkDto Sink { get; }
 
-    public Task<TransferResult> ReadTask { get; private set; } = Task.FromResult(new TransferResult());
+    public Task<TransferResult>? ReadTask => this._readTask;
+
+    public Task<TransferResult> StartRead()
+    {
+        if (this._readTask is null)
+        {
+            this._readTask = this.ReadAsync(this._format, this._maxBytes, this._timeoutMs);
+        }
+
+        return this._readTask;
+    }
 
     public static NativePipeServer Create(
         string pipeName,
         string? hostSid,
         NativeImageFormat format,
         long maxBytes,
-        int timeoutMs)
+        int timeoutMs,
+        bool startRead = true)
     {
         var current = WindowsIdentity.GetCurrent().User;
         var security = new PipeSecurity();
@@ -70,8 +94,12 @@ public sealed class NativePipeServer : IAsyncDisposable
 #endif
 
         var sink = new NativeSinkDto { PipeName = pipeName, Format = format, TimeoutMs = timeoutMs };
-        var instance = new NativePipeServer(server, sink);
-        instance.ReadTask = instance.ReadAsync(format, maxBytes, timeoutMs);
+        var instance = new NativePipeServer(server, sink, format, maxBytes, timeoutMs);
+        if (startRead)
+        {
+            instance.StartRead();
+        }
+
         return instance;
     }
 

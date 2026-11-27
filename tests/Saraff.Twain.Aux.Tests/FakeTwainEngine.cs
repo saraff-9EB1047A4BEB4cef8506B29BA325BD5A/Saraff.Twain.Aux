@@ -34,7 +34,7 @@ internal class FakeTwainEngine : ITwainEngine
             TwainAssemblyVersion = "1.0.33.756",
             Bitness = IntPtr.Size == 8 ? "x64" : "x86",
             DsmPath = this.DsmPath,
-            Features = AuxFeatures.NativeTransfer | AuxFeatures.MemoryTransfer | AuxFeatures.FileTransfer | AuxFeatures.MemFile | AuxFeatures.DeviceEvent | AuxFeatures.DsmPath
+            Features = AuxFeatures.NativeTransfer | AuxFeatures.MemoryTransfer | AuxFeatures.MemoryTiff | AuxFeatures.MemoryMultipageTiff | AuxFeatures.FileTransfer | AuxFeatures.MemFile | AuxFeatures.DeviceEvent | AuxFeatures.DsmPath
         };
     }
 

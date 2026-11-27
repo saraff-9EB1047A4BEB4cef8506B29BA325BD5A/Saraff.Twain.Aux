@@ -5,6 +5,8 @@
   <ItemGroup>
     <PackageVersion Include="Saraff.Twain" Version="1.0.34" />
     <PackageVersion Include="Saraff.IoC" Version="2.0.0" />
+    <PackageVersion Include="Saraff.Tiff" Version="2.1.0" />
+    <PackageVersion Include="BitMiracle.LibTiff.NET" Version="2.4.660" />
     <PackageVersion Include="StreamJsonRpc" Version="2.21.10" />
     <PackageVersion Include="MessagePack" Version="2.5.307" />
     <PackageVersion Include="System.Text.Json" Version="8.0.5" />

@@ -8,6 +8,7 @@ using System.Linq;
 using System.Security.Principal;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Saraff.Tiff.Core;
 using Saraff.Twain;
 using Saraff.Twain.Aux.Contracts;
 using Saraff.Twain.Aux.Host;
@@ -28,6 +29,7 @@ public sealed class Twain32Engine : ITwainEngine, IDisposable
     private readonly TransferSession _transfer;
     private readonly ITwainClientCallbacks _callbacks;
     private readonly StaDispatcher _dispatcher;
+    private readonly ITiffCompressionService _compressionService;
     private bool _dsmOpen;
     private bool _sourceOpen;
     private volatile bool _cancelRequested;
@@ -39,6 +41,21 @@ public sealed class Twain32Engine : ITwainEngine, IDisposable
     private NativeWindow? _parentWindow;
     private Form? _hostForm;
     private FileTransferPolicy? _filePolicy;
+    private TransferMode _currentMode;
+    private MemoryTiffAccumulator? _memoryTiff;
+    private NativeSinkDto? _memoryTiffSink;
+    private long _maxTiffBytes;
+    private bool _memoryTiffErrorNotified;
+    private TiffCompression _tiffCompression = TiffCompression.NONE;
+    private string _tiffCompressionName = TiffCompression.NONE.ToString();
+    private MemoryMultipageTiffAccumulator? _multipageTiff;
+    private NativeSinkDto? _multipageTiffSink;
+    private List<MemChunkDto>? _multipagePageChunks;
+    private ImageInfoDto? _multipagePageInfo;
+    private ColorPaletteDto? _multipagePagePalette;
+    private long _multipagePageBytes;
+    private int _multipagePageCount;
+    private string? _multipageError;
     private int _disposed;
 
     public Twain32Engine(
@@ -46,13 +63,15 @@ public sealed class Twain32Engine : ITwainEngine, IDisposable
         HostOptions options,
         TransferSession transfer,
         ITwainClientCallbacks callbacks,
-        StaDispatcher dispatcher)
+        StaDispatcher dispatcher,
+        ITiffCompressionService compressionService)
     {
         this._twain = twain ?? throw new ArgumentNullException(nameof(twain));
         this._options = options ?? throw new ArgumentNullException(nameof(options));
         this._transfer = transfer ?? throw new ArgumentNullException(nameof(transfer));
         this._callbacks = callbacks ?? throw new ArgumentNullException(nameof(callbacks));
         this._dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
+        this._compressionService = compressionService ?? throw new ArgumentNullException(nameof(compressionService));
 
         if (!string.IsNullOrWhiteSpace(options.DsmPath))
         {
@@ -97,7 +116,8 @@ public sealed class Twain32Engine : ITwainEngine, IDisposable
             Bitness = IntPtr.Size == 8 ? "x64" : "x86",
             UserSid = sid,
             DsmPath = this._twain.DsmPath,
-            Features = AuxFeatures.NativeTransfer | AuxFeatures.MemoryTransfer | AuxFeatures.FileTransfer | AuxFeatures.MemFile | AuxFeatures.DeviceEvent | AuxFeatures.DsmPath
+            Features = AuxFeatures.NativeTransfer | AuxFeatures.MemoryTransfer | AuxFeatures.MemoryTiff | AuxFeatures.MemoryMultipageTiff | AuxFeatures.FileTransfer | AuxFeatures.MemFile | AuxFeatures.DeviceEvent | AuxFeatures.DsmPath | AuxFeatures.TiffCompression,
+            TiffCompressions = this._compressionService.GetSupported().ToArray()
         };
     }
 
@@ -237,6 +257,20 @@ public sealed class Twain32Engine : ITwainEngine, IDisposable
 
     public void Acquire(AcquireRequest request)
     {
+        this._currentMode = request.Mode;
+        this._tiffCompression = (request.Mode == TransferMode.MemoryTiff || request.Mode == TransferMode.MemoryMultipageTiff)
+            ? this._compressionService.Resolve(request.Transfer?.TiffCompression, out this._tiffCompressionName)
+            : TiffCompression.NONE;
+        if (request.Mode != TransferMode.MemoryTiff && request.Mode != TransferMode.MemoryMultipageTiff)
+        {
+            this._tiffCompressionName = TiffCompression.NONE.ToString();
+        }
+
+        this._maxTiffBytes = request.Transfer?.MaxTiffBytes ?? this._options.MaxNativeImageBytes;
+        this._memoryTiff = null;
+        this._memoryTiffSink = null;
+        this._memoryTiffErrorNotified = false;
+        this.CleanupMultipageTiff();
         this._transfer.Format = request.Transfer?.NativeFormat ?? this._options.NativeFormat;
         this._transfer.Reset();
         this._cancelRequested = false;
@@ -277,6 +311,7 @@ public sealed class Twain32Engine : ITwainEngine, IDisposable
         finally
         {
             this._transfer.Complete();
+            this.CleanupMemoryTiff();
         }
     }
 
@@ -409,6 +444,8 @@ public sealed class Twain32Engine : ITwainEngine, IDisposable
         this._twain.AcquireCompleted -= this.OnAcquireCompleted;
         this._twain.AcquireError -= this.OnAcquireError;
         this._twain.DeviceEvent -= this.OnDeviceEvent;
+        this.CleanupMemoryTiff();
+        this.CleanupMultipageTiff();
         this._filePolicy?.Cleanup();
         this._filePolicy = null;
         this._parentWindow?.ReleaseHandle();
@@ -474,6 +511,8 @@ public sealed class Twain32Engine : ITwainEngine, IDisposable
     {
         TransferMode.Native => TwSX.Native,
         TransferMode.Memory => TwSX.Memory,
+        TransferMode.MemoryTiff => TwSX.Memory,
+        TransferMode.MemoryMultipageTiff => TwSX.Memory,
         TransferMode.MemFile => TwSX.MemFile,
         TransferMode.File => TwSX.File,
         _ => TwSX.Native
@@ -501,6 +540,94 @@ public sealed class Twain32Engine : ITwainEngine, IDisposable
                 ExtImageInfo = this._lastExtImageInfo
             }),
             new XferDoneReply { Cancel = true }) ?? new XferDoneReply { Cancel = true };
+
+        if (this._currentMode == TransferMode.MemoryMultipageTiff)
+        {
+            if (reply.Cancel || this._abort || this._cancelRequested)
+            {
+                this._multipageError = "MemXfer multi-page TIFF was cancelled.";
+                e.Cancel = true;
+                return;
+            }
+
+            if (this._multipageTiff is null || this._multipagePageChunks is null ||
+                this._multipagePageInfo is null)
+            {
+                this._multipageError = "MemXfer multi-page TIFF page state is incomplete.";
+                e.Cancel = true;
+                return;
+            }
+
+            try
+            {
+                this._multipageTiff.AddPage(
+                    this._multipagePageInfo,
+                    this._multipagePagePalette,
+                    this._multipagePageChunks);
+                this._multipagePageCount++;
+                this._multipagePageChunks = null;
+                this._multipagePageInfo = null;
+                this._multipagePagePalette = null;
+                this._multipagePageBytes = 0;
+                e.Cancel = false;
+                this._imageIndex++;
+            }
+            catch (Exception exception)
+            {
+                this._multipageError = exception.Message;
+                this.NotifyMemoryTiffError(exception.Message);
+                e.Cancel = true;
+            }
+
+            return;
+        }
+
+        if (this._currentMode == TransferMode.MemoryTiff)
+        {
+            if (reply.Cancel || this._abort || this._cancelRequested)
+            {
+                e.Cancel = true;
+                this.CleanupMemoryTiff();
+                return;
+            }
+
+            var accumulator = this._memoryTiff;
+            var sink = this._memoryTiffSink;
+            if (accumulator is null || sink is null)
+            {
+                this.NotifyMemoryTiffError("MemXfer TIFF state is incomplete.");
+                e.Cancel = true;
+                this.CleanupMemoryTiff();
+                return;
+            }
+
+            var tiff = accumulator.BuildTiff(out var error);
+            if (tiff is null)
+            {
+                this.NotifyMemoryTiffCompleted(index, null, error ?? "MemXfer TIFF assembly failed.");
+                e.Cancel = true;
+                this.CleanupMemoryTiff();
+                return;
+            }
+
+            try
+            {
+                NativePipeClientWriter.Write(sink, tiff);
+            }
+            catch (Exception exception)
+            {
+                this.NotifyMemoryTiffCompleted(index, null, "MemXfer TIFF pipe write failed: " + exception.Message);
+                e.Cancel = true;
+                this.CleanupMemoryTiff();
+                return;
+            }
+
+            this.NotifyMemoryTiffCompleted(index, tiff.Length, null);
+            e.Cancel = false;
+            this.CleanupMemoryTiff();
+            this._imageIndex++;
+            return;
+        }
 
         if (!reply.Cancel && !this._abort && !this._cancelRequested && reply.NativeSink is not null)
         {
@@ -531,34 +658,160 @@ public sealed class Twain32Engine : ITwainEngine, IDisposable
 
     private void OnSetupMemXfer(object? sender, Twain32.SetupMemXferEventArgs e)
     {
+        var info = MapImageInfo(e.ImageInfo);
+        var palette = this.TryGetPalette();
         var reply = this.InvokeCallback(
             this._callbacks.OnSetupMemXferAsync(new SetupMemXferDto
             {
                 ImageIndex = this._imageIndex,
-                ImageInfo = MapImageInfo(e.ImageInfo),
+                ImageInfo = info,
                 BufferSize = e.BufferSize,
-                Palette = this.TryGetPalette()
+                Palette = palette
             }),
             new SetupMemXferReply { Cancel = this._cancelRequested }) ?? new SetupMemXferReply { Cancel = this._cancelRequested };
+
+        if (this._currentMode == TransferMode.MemoryMultipageTiff)
+        {
+            if (reply.Cancel || this._abort || this._cancelRequested)
+            {
+                e.Cancel = true;
+                this.CleanupMultipageTiff();
+                return;
+            }
+
+            if (this._multipageTiff is null)
+            {
+                if (reply.NativeSink is null)
+                {
+                    this.NotifyMemoryTiffError("MemXfer multi-page TIFF sink was not provided by the client.");
+                    e.Cancel = true;
+                    this.CleanupMultipageTiff();
+                    return;
+                }
+
+                try
+                {
+                    this._multipageTiff = new MemoryMultipageTiffAccumulator(this._maxTiffBytes, this._tiffCompression, this._compressionService);
+                    this._multipageTiffSink = reply.NativeSink;
+                }
+                catch (Exception exception)
+                {
+                    this.NotifyMemoryTiffError(exception.Message);
+                    e.Cancel = true;
+                    this.CleanupMultipageTiff();
+                    return;
+                }
+            }
+            else if (reply.NativeSink is not null)
+            {
+                this._multipageTiffSink = reply.NativeSink;
+            }
+
+            this._multipagePageInfo = info;
+            this._multipagePagePalette = palette;
+            this._multipagePageChunks = new List<MemChunkDto>();
+            this._multipagePageBytes = 0;
+            e.Cancel = false;
+            return;
+        }
+
+        if (this._currentMode == TransferMode.MemoryTiff)
+        {
+            if (reply.Cancel || this._abort || this._cancelRequested)
+            {
+                e.Cancel = true;
+                this.CleanupMemoryTiff();
+                return;
+            }
+
+            if (reply.NativeSink is null)
+            {
+                this.NotifyMemoryTiffError("MemXfer TIFF sink was not provided by the client.");
+                e.Cancel = true;
+                this.CleanupMemoryTiff();
+                return;
+            }
+
+            try
+            {
+                this._memoryTiff = new MemoryTiffAccumulator(info, palette, this._maxTiffBytes, this._tiffCompression, this._compressionService);
+                this._memoryTiffSink = reply.NativeSink;
+                e.Cancel = false;
+            }
+            catch (Exception exception)
+            {
+                this.NotifyMemoryTiffError(exception.Message);
+                e.Cancel = true;
+                this.CleanupMemoryTiff();
+            }
+
+            return;
+        }
+
         e.Cancel = reply.Cancel || this._abort || this._cancelRequested;
     }
 
     private void OnMemXfer(object? sender, Twain32.MemXferEventArgs e)
     {
         var chunk = e.ImageMemXfer;
-        var reply = this.InvokeCallback(
-            this._callbacks.OnMemXferAsync(new MemChunkDto
+        var dto = new MemChunkDto
+        {
+            ImageIndex = this._imageIndex,
+            ChunkIndex = this._chunkIndex++,
+            XOffset = chunk.XOffset,
+            YOffset = chunk.YOffset,
+            Columns = chunk.Columns,
+            Rows = chunk.Rows,
+            BytesPerRow = chunk.BytesPerRow,
+            Compression = (int)chunk.Compression,
+            Data = chunk.ImageData
+        };
+
+        if (this._currentMode == TransferMode.MemoryMultipageTiff)
+        {
+            if (this._multipageTiff is null || this._multipagePageChunks is null ||
+                this._abort || this._cancelRequested)
             {
-                ImageIndex = this._imageIndex,
-                ChunkIndex = this._chunkIndex++,
-                XOffset = chunk.XOffset,
-                YOffset = chunk.YOffset,
-                Columns = chunk.Columns,
-                Rows = chunk.Rows,
-                BytesPerRow = chunk.BytesPerRow,
-                Compression = (int)chunk.Compression,
-                Data = chunk.ImageData
-            }),
+                e.Cancel = true;
+                return;
+            }
+
+            this._multipagePageBytes += dto.Data.Length;
+            if (this._multipagePageBytes > this._maxTiffBytes)
+            {
+                this.NotifyMemoryTiffError("MemXfer multi-page TIFF exceeds the configured size limit.");
+                this._multipageError = "MemXfer multi-page TIFF exceeds the configured size limit.";
+                e.Cancel = true;
+                return;
+            }
+
+            this._multipagePageChunks.Add(dto);
+            e.Cancel = false;
+            return;
+        }
+
+        if (this._currentMode == TransferMode.MemoryTiff)
+        {
+            if (this._memoryTiff is null || this._abort || this._cancelRequested)
+            {
+                e.Cancel = true;
+                return;
+            }
+
+            if (!this._memoryTiff.Add(dto))
+            {
+                this.NotifyMemoryTiffError("MemXfer TIFF exceeds the configured size limit.");
+                e.Cancel = true;
+                this.CleanupMemoryTiff();
+                return;
+            }
+
+            e.Cancel = false;
+            return;
+        }
+
+        var reply = this.InvokeCallback(
+            this._callbacks.OnMemXferAsync(dto),
             new EventReply { Cancel = this._cancelRequested }) ?? new EventReply { Cancel = this._cancelRequested };
         e.Cancel = reply.Cancel || this._abort || this._cancelRequested;
     }
@@ -604,6 +857,20 @@ public sealed class Twain32Engine : ITwainEngine, IDisposable
 
     private void OnAcquireCompleted(object? sender, EventArgs e)
     {
+        if (this._currentMode == TransferMode.MemoryMultipageTiff)
+        {
+            this.FinalizeMultipageTiff();
+        }
+
+        if (this._memoryTiff is not null)
+        {
+            this.NotifyMemoryTiffCompleted(
+                Math.Max(0, this._imageIndex - 1),
+                null,
+                "MemXfer TIFF did not complete before AcquireCompleted.");
+            this.CleanupMemoryTiff();
+        }
+
         this.InvokeCallback(
             this._callbacks.OnAcquireCompletedAsync(new AcquireCompletedDto { ImageCount = this._twain.ImageCount }),
             Task.CompletedTask);
@@ -622,6 +889,147 @@ public sealed class Twain32Engine : ITwainEngine, IDisposable
                 }
             }),
             Task.CompletedTask);
+        this.CleanupMemoryTiff();
+        this.CleanupMultipageTiff();
+    }
+
+    private void NotifyMemoryTiffError(string message)
+    {
+        if (this._memoryTiffErrorNotified)
+        {
+            return;
+        }
+
+        this._memoryTiffErrorNotified = true;
+        Trace.TraceError("Saraff.Twain.Aux: MemXfer TIFF error: " + message);
+        this.InvokeCallback(
+            this._callbacks.OnAcquireErrorAsync(new AcquireErrorDto
+            {
+                Error = new TwainErrorDto
+                {
+                    Type = "MemoryTiff",
+                    Message = message
+                }
+            }),
+            Task.CompletedTask);
+    }
+
+    private void NotifyMemoryTiffCompleted(int imageIndex, int? byteCount, string? error, int pageCount = 1)
+    {
+        this.InvokeCallback(
+            this._callbacks.OnMemTiffCompletedAsync(new MemTiffCompletedDto
+            {
+                ImageIndex = imageIndex,
+                Format = NativeImageFormat.Tiff,
+                ByteCount = byteCount,
+                PageCount = Math.Max(1, pageCount),
+                TiffCompression = this._tiffCompressionName,
+                Error = error
+            }),
+            Task.CompletedTask);
+    }
+
+    private void CleanupMemoryTiff()
+    {
+        this._memoryTiff = null;
+        this._memoryTiffSink = null;
+    }
+
+    private void CleanupMultipageTiff()
+    {
+        this._multipageTiff?.Dispose();
+        this._multipageTiff = null;
+        this._multipageTiffSink = null;
+        this._multipagePageChunks = null;
+        this._multipagePageInfo = null;
+        this._multipagePagePalette = null;
+        this._multipagePageBytes = 0;
+        this._multipagePageCount = 0;
+        this._multipageError = null;
+    }
+
+    private void FinalizeMultipageTiff()
+    {
+        var accumulator = this._multipageTiff;
+        var sink = this._multipageTiffSink;
+        if (accumulator is null || sink is null)
+        {
+            this.NotifyMemoryTiffCompleted(
+                Math.Max(0, this._imageIndex - 1),
+                null,
+                this._multipageError ?? "MemXfer multi-page TIFF was not initialized.");
+            this.CleanupMultipageTiff();
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(this._multipageError))
+        {
+            this.NotifyMemoryTiffCompleted(
+                Math.Max(0, this._imageIndex - 1),
+                null,
+                this._multipageError);
+            this.CleanupMultipageTiff();
+            return;
+        }
+
+        if (accumulator.PageCount == 0)
+        {
+            this.NotifyMemoryTiffCompleted(
+                Math.Max(0, this._imageIndex - 1),
+                null,
+                "MemXfer multi-page TIFF contains no pages.");
+            this.CleanupMultipageTiff();
+            return;
+        }
+
+        try
+        {
+            this.InvokeCallback(
+                this._callbacks.OnMemMultipageTiffReadyAsync(new MemTiffReadyDto
+                {
+                    PageCount = accumulator.PageCount
+                }),
+                Task.CompletedTask);
+
+            if (this._abort)
+            {
+                this.NotifyMemoryTiffCompleted(
+                    Math.Max(0, this._imageIndex - 1),
+                    null,
+                    "MemXfer multi-page TIFF was aborted before transfer.");
+                this.CleanupMultipageTiff();
+                return;
+            }
+
+            var tiff = accumulator.Finish(out var error);
+            if (tiff is null)
+            {
+                this.NotifyMemoryTiffCompleted(
+                    Math.Max(0, this._imageIndex - 1),
+                    null,
+                    error ?? "MemXfer multi-page TIFF assembly failed.");
+                this.CleanupMultipageTiff();
+                return;
+            }
+
+            NativePipeClientWriter.Write(sink, tiff);
+            this.NotifyMemoryTiffCompleted(
+                Math.Max(0, this._imageIndex - 1),
+                tiff.Length,
+                null,
+                accumulator.PageCount);
+        }
+        catch (Exception exception)
+        {
+            this.NotifyMemoryTiffCompleted(
+                Math.Max(0, this._imageIndex - 1),
+                null,
+                "MemXfer multi-page TIFF pipe write failed: " + exception.Message);
+        }
+        finally
+        {
+            this.CleanupMultipageTiff();
+        }
     }
 
     private void OnTwainStateChanged(object? sender, Twain32.TwainStateEventArgs e)

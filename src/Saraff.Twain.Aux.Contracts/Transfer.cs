@@ -36,7 +36,11 @@ public sealed class TransferOptions
 
     public long? MaxMemoryBytes { get; set; }
 
+    public long? MaxTiffBytes { get; set; }
+
     public string? ClientUserSid { get; set; }
+
+    public string? TiffCompression { get; set; }
 
     public bool DeleteAfterTransfer { get; set; } = true;
 }
@@ -96,6 +100,28 @@ public sealed class SetupMemXferReply
     public bool Cancel { get; set; }
 
     public uint? BufferSize { get; set; }
+
+    public NativeSinkDto? NativeSink { get; set; }
+}
+
+public sealed class MemTiffCompletedDto
+{
+    public int ImageIndex { get; set; }
+
+    public NativeImageFormat Format { get; set; } = NativeImageFormat.Tiff;
+
+    public long? ByteCount { get; set; }
+
+    public int PageCount { get; set; } = 1;
+
+    public string? TiffCompression { get; set; }
+
+    public string? Error { get; set; }
+}
+
+public sealed class MemTiffReadyDto
+{
+    public int PageCount { get; set; }
 }
 
 public sealed class MemChunkDto

@@ -24,6 +24,12 @@ internal sealed class JsonRpcClientCallbacks : RpcProxyBase, ITwainClientCallbac
     public Task<EventReply> OnMemXferAsync(MemChunkDto dto)
         => this.InvokeAsync<EventReply>(nameof(ITwainClientCallbacks.OnMemXferAsync), dto);
 
+    public Task OnMemTiffCompletedAsync(MemTiffCompletedDto dto)
+        => this.InvokeAsync(nameof(ITwainClientCallbacks.OnMemTiffCompletedAsync), dto);
+
+    public Task OnMemMultipageTiffReadyAsync(MemTiffReadyDto dto)
+        => this.InvokeAsync(nameof(ITwainClientCallbacks.OnMemMultipageTiffReadyAsync), dto);
+
     public Task<SetupFileXferReply> OnSetupFileXferAsync(SetupFileXferDto dto)
         => this.InvokeAsync<SetupFileXferReply>(nameof(ITwainClientCallbacks.OnSetupFileXferAsync), dto);
 

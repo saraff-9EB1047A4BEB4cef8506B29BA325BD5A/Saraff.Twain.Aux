@@ -73,7 +73,7 @@ internal sealed class AutomaticTransferCoordinator : IClientTransferCoordinator,
                 var maxBytes = this._options.MaxNativeImageBytes;
                 var timeout = this._transfer?.PipeConnectTimeoutMs ?? this._options.PipeConnectTimeoutMs;
                 this._nativeServer = NativePipeServer.Create(pipeName, this._hostSid, this._format, maxBytes, timeout);
-                this._nativeRead = this._nativeServer.ReadTask;
+                this._nativeRead = this._nativeServer.StartRead();
                 args.NativeSink = this._nativeServer.Sink;
             }
             catch (Exception exception)
@@ -88,6 +88,29 @@ internal sealed class AutomaticTransferCoordinator : IClientTransferCoordinator,
                 });
             }
 
+            return Task.CompletedTask;
+        }
+
+        if (this._mode == TransferMode.MemoryTiff)
+        {
+            if (this._nativeServer is null)
+            {
+                this.SetResult(new TransferResult
+                {
+                    Mode = TransferMode.MemoryTiff,
+                    Format = NativeImageFormat.Tiff,
+                    Error = "MemXfer TIFF pipe was not created during SetupMemXfer."
+                });
+                return Task.CompletedTask;
+            }
+
+            this._nativeRead = this._nativeServer.StartRead();
+            return Task.CompletedTask;
+        }
+
+        if (this._mode == TransferMode.MemoryMultipageTiff)
+        {
+            // The host accumulates all pages and writes one TIFF at AcquireCompleted.
             return Task.CompletedTask;
         }
 
@@ -174,6 +197,70 @@ internal sealed class AutomaticTransferCoordinator : IClientTransferCoordinator,
 
     public Task OnSetupMemXferAsync(SetupMemXferEventArgs args)
     {
+        if (this._mode == TransferMode.MemoryMultipageTiff)
+        {
+            if (this._nativeServer is null)
+            {
+                try
+                {
+                    var pipeName = "saraff.twain.aux.multitiff." + Guid.NewGuid().ToString("N");
+                    var maxBytes = this._transfer?.MaxTiffBytes ?? this._options.MaxNativeImageBytes;
+                    var timeout = this._transfer?.PipeConnectTimeoutMs ?? this._options.PipeConnectTimeoutMs;
+                    this._nativeServer = NativePipeServer.Create(
+                        pipeName,
+                        this._hostSid,
+                        NativeImageFormat.Tiff,
+                        maxBytes,
+                        timeout,
+                        startRead: false);
+                }
+                catch (Exception exception)
+                {
+                    args.Cancel = true;
+                    this.SetResult(new TransferResult
+                    {
+                        Mode = TransferMode.MemoryMultipageTiff,
+                        Format = NativeImageFormat.Tiff,
+                        Error = "MemXfer multi-page TIFF pipe setup failed: " + exception.Message
+                    });
+                    return Task.CompletedTask;
+                }
+            }
+
+            args.NativeSink = this._nativeServer.Sink;
+            return Task.CompletedTask;
+        }
+
+        if (this._mode == TransferMode.MemoryTiff)
+        {
+            try
+            {
+                var pipeName = "saraff.twain.aux.memtiff." + Guid.NewGuid().ToString("N") + "." + args.Dto.ImageIndex;
+                var maxBytes = this._transfer?.MaxTiffBytes ?? this._options.MaxNativeImageBytes;
+                var timeout = this._transfer?.PipeConnectTimeoutMs ?? this._options.PipeConnectTimeoutMs;
+                this._nativeServer = NativePipeServer.Create(
+                    pipeName,
+                    this._hostSid,
+                    NativeImageFormat.Tiff,
+                    maxBytes,
+                    timeout,
+                    startRead: false);
+                args.NativeSink = this._nativeServer.Sink;
+            }
+            catch (Exception exception)
+            {
+                args.Cancel = true;
+                this.SetResult(new TransferResult
+                {
+                    Mode = TransferMode.MemoryTiff,
+                    Format = NativeImageFormat.Tiff,
+                    Error = "MemXfer TIFF pipe setup failed: " + exception.Message
+                });
+            }
+
+            return Task.CompletedTask;
+        }
+
         if (this._mode == TransferMode.Memory || this._mode == TransferMode.MemFile)
         {
             var info = args.Dto.ImageInfo ?? new ImageInfoDto();
@@ -201,6 +288,117 @@ internal sealed class AutomaticTransferCoordinator : IClientTransferCoordinator,
         }
 
         return Task.CompletedTask;
+    }
+
+    public Task OnMemMultipageTiffReadyAsync(MemTiffReadyDto dto)
+    {
+        if (this._mode != TransferMode.MemoryMultipageTiff)
+        {
+            return Task.CompletedTask;
+        }
+
+        if (this._nativeServer is null)
+        {
+            this.SetResult(new TransferResult
+            {
+                Mode = TransferMode.MemoryMultipageTiff,
+                Format = NativeImageFormat.Tiff,
+                Error = "MemXfer multi-page TIFF pipe was not created."
+            });
+            return Task.CompletedTask;
+        }
+
+        this._nativeRead = this._nativeServer.StartRead();
+        return Task.CompletedTask;
+    }
+
+    public async Task OnMemTiffCompletedAsync(MemTiffCompletedDto dto)
+    {
+        if (this._mode != TransferMode.MemoryTiff && this._mode != TransferMode.MemoryMultipageTiff)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(dto.Error))
+        {
+            this.SetResult(new TransferResult
+            {
+                Mode = this._mode,
+                Format = NativeImageFormat.Tiff,
+                PageCount = Math.Max(1, dto.PageCount),
+                Error = dto.Error
+            });
+            await this.DisposeNativeServerAsync().ConfigureAwait(false);
+            return;
+        }
+
+        var read = this._nativeRead;
+        if (read is null)
+        {
+            this.SetResult(new TransferResult
+            {
+                Mode = this._mode,
+                Format = NativeImageFormat.Tiff,
+                PageCount = Math.Max(1, dto.PageCount),
+                Error = "MemXfer TIFF read was not started."
+            });
+            await this.DisposeNativeServerAsync().ConfigureAwait(false);
+            return;
+        }
+
+        try
+        {
+            var result = await read.ConfigureAwait(false);
+            result.Mode = this._mode;
+            result.Format = NativeImageFormat.Tiff;
+            result.PageCount = Math.Max(1, dto.PageCount);
+            result.TiffCompression = dto.TiffCompression;
+            this.SetResult(result);
+        }
+        catch (Exception exception)
+        {
+            this.SetResult(new TransferResult
+            {
+                Mode = this._mode,
+                Format = NativeImageFormat.Tiff,
+                PageCount = Math.Max(1, dto.PageCount),
+                Error = "MemXfer TIFF read failed: " + exception.Message
+            });
+        }
+        finally
+        {
+            this._nativeRead = null;
+            await this.DisposeNativeServerAsync().ConfigureAwait(false);
+        }
+    }
+
+    public async Task OnAcquireCompletedAsync(AcquireCompletedDto dto)
+    {
+        if ((this._mode == TransferMode.MemoryTiff || this._mode == TransferMode.MemoryMultipageTiff) &&
+            this._nativeServer is not null)
+        {
+            if (this.LastTransfer is null)
+            {
+                this.SetResult(new TransferResult
+                {
+                    Mode = this._mode,
+                    Format = NativeImageFormat.Tiff,
+                    Error = "MemXfer TIFF was not completed before AcquireCompleted."
+                });
+            }
+
+            this._nativeRead = null;
+            await this.DisposeNativeServerAsync().ConfigureAwait(false);
+        }
+    }
+
+    private async Task DisposeNativeServerAsync()
+    {
+        if (this._nativeServer is not null)
+        {
+            await this._nativeServer.DisposeAsync().ConfigureAwait(false);
+            this._nativeServer = null;
+        }
     }
 
     public Task OnSetupFileXferAsync(SetupFileXferEventArgs args)

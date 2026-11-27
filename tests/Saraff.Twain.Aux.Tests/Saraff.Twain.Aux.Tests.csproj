@@ -11,6 +11,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Saraff.Twain.Aux\Saraff.Twain.Aux.csproj" />
     <ProjectReference Include="..\..\src\Saraff.Twain.Aux.Contracts\Saraff.Twain.Aux.Contracts.csproj" />
+    <ProjectReference Include="..\Saraff.Twain.Aux.TestCodecPlugin\Saraff.Twain.Aux.TestCodecPlugin.csproj" />
+    <ProjectReference Include="..\..\samples\Saraff.Twain.Aux.Sample.CodecPlugin\Saraff.Twain.Aux.Sample.CodecPlugin.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" />

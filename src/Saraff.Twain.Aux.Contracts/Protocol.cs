@@ -5,7 +5,7 @@ namespace Saraff.Twain.Aux.Contracts;
 public static class AuxProtocol
 {
     public const int Major = 2;
-    public const int Minor = 0;
+    public const int Minor = 3;
 
     public static string Version => Major + "." + Minor;
 }
@@ -20,6 +20,8 @@ public enum TransferMode
     Auto,
     Native,
     Memory,
+    MemoryTiff,
+    MemoryMultipageTiff,
     MemFile,
     File
 }
@@ -81,5 +83,8 @@ public enum AuxFeatures
     FileTransfer = 4,
     MemFile = 8,
     DeviceEvent = 16,
-    DsmPath = 32
+    DsmPath = 32,
+    MemoryTiff = 64,
+    MemoryMultipageTiff = 128,
+    TiffCompression = 256
 }

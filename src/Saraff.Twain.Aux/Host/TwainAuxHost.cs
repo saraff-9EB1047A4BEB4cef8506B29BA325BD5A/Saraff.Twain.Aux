@@ -79,6 +79,10 @@ public static class TwainAuxHost
             null);
         configure?.Invoke(container);
 
+        var compressionService = new TiffCompressionService();
+        CodecPluginLoader.Load(container, compressionService, options);
+        container.RegisterInstance<ITiffCompressionService>(compressionService);
+
         Twain32? twain = null;
         try
         {
@@ -96,7 +100,7 @@ public static class TwainAuxHost
 
             await AuxHostEndpoint.RunAsync(
                 transport,
-                callbacks => dispatcher.InvokeAsync(() => new Twain32Engine(twain!, options, transfer, callbacks, dispatcher)).GetAwaiter().GetResult(),
+                callbacks => dispatcher.InvokeAsync(() => new Twain32Engine(twain!, options, transfer, callbacks, dispatcher, compressionService)).GetAwaiter().GetResult(),
                 dispatcher,
                 options,
                 cancellationToken).ConfigureAwait(false);

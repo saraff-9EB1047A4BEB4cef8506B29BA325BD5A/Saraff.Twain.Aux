@@ -19,5 +19,9 @@ public sealed class TransferResult
 
     public bool IsMemFile { get; set; }
 
+    public int PageCount { get; set; } = 1;
+
+    public string? TiffCompression { get; set; }
+
     public string? Error { get; set; }
 }

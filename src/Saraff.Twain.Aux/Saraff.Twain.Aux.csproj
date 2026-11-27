@@ -26,6 +26,7 @@
 
   <ItemGroup>
     <PackageReference Include="Saraff.Twain" />
+    <PackageReference Include="Saraff.Tiff" />
     <PackageReference Include="StreamJsonRpc" />
     <PackageReference Include="MessagePack" PrivateAssets="all" />
     <PackageReference Include="System.Text.Json" />
