@@ -77,6 +77,19 @@ jobs:
       - name: Pack library
         run: dotnet pack .\src\Saraff.Twain.Aux\Saraff.Twain.Aux.csproj -c Release --no-build -o artifacts
 
+      - name: List package files
+        shell: pwsh
+        run: |
+          $packages = @(Get-ChildItem .\artifacts\*.nupkg)
+          if ($packages.Count -eq 0) {
+              throw "No .nupkg files were produced in artifacts."
+          }
+          "### Packages" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          foreach ($package in $packages) {
+              Write-Host "Package: $($package.Name) ($($package.Length) bytes)"
+              "- $($package.Name) ($($package.Length) bytes)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          }
+
       - name: NuGet login (OIDC -> temporary API key)
         id: login
         uses: NuGet/login@v1
@@ -90,7 +103,10 @@ jobs:
         run: |
           Get-ChildItem .\artifacts\*.nupkg | Sort-Object Name | ForEach-Object {
               Write-Host "Pushing $($_.Name)"
-              dotnet nuget push $_.FullName --api-key $env:NUGET_API_KEY --source https://api.nuget.org/v3/index.json --skip-duplicate
+              $output = @(dotnet nuget push $_.FullName --api-key $env:NUGET_API_KEY --source https://api.nuget.org/v3/index.json --skip-duplicate 2>&1)
+              $output | ForEach-Object { Write-Host $_ }
+              "### Push $($_.Name)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+              $output | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
               if ($LASTEXITCODE -ne 0) {
                   throw "dotnet nuget push failed for $($_.Name) with exit code $LASTEXITCODE."
               }
