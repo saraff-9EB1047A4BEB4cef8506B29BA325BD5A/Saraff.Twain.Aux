@@ -107,6 +107,9 @@ jobs:
               $output | ForEach-Object { Write-Host $_ }
               "### Push $($_.Name)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
               $output | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+              $summary = ($output -join ' | ')
+              if ($summary.Length -gt 900) { $summary = $summary.Substring(0, 900) }
+              Write-Host "::warning title=NuGet push $($_.Name)::$summary"
               if ($LASTEXITCODE -ne 0) {
                   throw "dotnet nuget push failed for $($_.Name) with exit code $LASTEXITCODE."
               }
