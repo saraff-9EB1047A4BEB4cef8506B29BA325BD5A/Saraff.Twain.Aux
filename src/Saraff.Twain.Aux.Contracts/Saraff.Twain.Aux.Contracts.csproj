@@ -5,7 +5,7 @@
     <RootNamespace>Saraff.Twain.Aux.Contracts</RootNamespace>
     <IsPackable>true</IsPackable>
     <PackageId>Saraff.Twain.Aux.Contracts</PackageId>
-    <Version>2.0.0-alpha.1</Version>
+    <Version>2.0.0</Version>
     <Description>Wire contracts for Saraff.Twain.Aux.</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
