@@ -175,6 +175,10 @@ dotnet pack .\src\Saraff.Twain.Aux\Saraff.Twain.Aux.csproj -c Release
 
 The local test project targets `net10.0-windows` because the development machine only has the .NET 10 runtime; the library itself builds for `net48` and `net8.0-windows`.
 
+## Publishing
+
+See `docs/publishing.md` for the NuGet.org Trusted Publishing policy, the `NUGET_USER` secret and the tag-based release flow.
+
 ## Manual validation
 
 See `docs/testing.md` for the scanner checklist and the elevated service/impersonation probe:

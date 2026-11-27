@@ -1,0 +1,103 @@
+name: Publish to NuGet
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Package version (must match Version in both csproj files)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    environment: nuget
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Resolve requested version
+        id: version
+        shell: pwsh
+        run: |
+          $requested = "${{ github.event.inputs.version }}"
+          if ([string]::IsNullOrWhiteSpace($requested)) {
+              if ($env:GITHUB_REF_TYPE -ne 'tag') {
+                  throw "This workflow must run from a v* tag or receive a version input."
+              }
+              $requested = $env:GITHUB_REF_NAME
+              if ($requested.StartsWith('v')) {
+                  $requested = $requested.Substring(1)
+              }
+          }
+          if ([string]::IsNullOrWhiteSpace($requested)) {
+              throw "Package version is empty."
+          }
+          "value=$requested" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Validate version matches projects
+        shell: pwsh
+        run: |
+          $requested = "${{ steps.version.outputs.value }}"
+          $aux = (dotnet msbuild .\src\Saraff.Twain.Aux\Saraff.Twain.Aux.csproj -getProperty:Version).Trim()
+          $contracts = (dotnet msbuild .\src\Saraff.Twain.Aux.Contracts\Saraff.Twain.Aux.Contracts.csproj -getProperty:Version).Trim()
+          Write-Host "Requested: $requested"
+          Write-Host "Aux:       $aux"
+          Write-Host "Contracts: $contracts"
+          if ($aux -ne $requested -or $contracts -ne $requested) {
+              throw "Tag/input version ($requested) does not match project versions (Aux=$aux, Contracts=$contracts)."
+          }
+
+      - name: Restore
+        run: dotnet restore .\Saraff.Twain.Aux.sln
+
+      - name: Build
+        run: dotnet build .\Saraff.Twain.Aux.sln -c Release --no-restore
+
+      - name: Test
+        run: dotnet test .\tests\Saraff.Twain.Aux.Tests\Saraff.Twain.Aux.Tests.csproj -c Release --no-build
+
+      - name: Pack contracts
+        run: dotnet pack .\src\Saraff.Twain.Aux.Contracts\Saraff.Twain.Aux.Contracts.csproj -c Release --no-build -o artifacts
+
+      - name: Pack library
+        run: dotnet pack .\src\Saraff.Twain.Aux\Saraff.Twain.Aux.csproj -c Release --no-build -o artifacts
+
+      - name: NuGet login (OIDC -> temporary API key)
+        id: login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
+      - name: Push packages to nuget.org
+        shell: pwsh
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          Get-ChildItem .\artifacts\*.nupkg | Sort-Object Name | ForEach-Object {
+              Write-Host "Pushing $($_.Name)"
+              dotnet nuget push $_.FullName --api-key $env:NUGET_API_KEY --source https://api.nuget.org/v3/index.json --skip-duplicate
+              if ($LASTEXITCODE -ne 0) {
+                  throw "dotnet nuget push failed for $($_.Name) with exit code $LASTEXITCODE."
+              }
+          }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: published-packages
+          path: artifacts/*.nupkg
