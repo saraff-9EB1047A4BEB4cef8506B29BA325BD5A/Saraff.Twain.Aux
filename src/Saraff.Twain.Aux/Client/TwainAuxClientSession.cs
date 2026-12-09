@@ -26,6 +26,9 @@ public sealed class TwainAuxClientSession : IAsyncDisposable
 
     public ITwainHost Host => this._host ?? throw new InvalidOperationException("The client session is not initialized.");
 
+    public ITwainFileSystemHost FileSystemHost =>
+        this._host ?? throw new InvalidOperationException("The client session is not initialized.");
+
     public TwainClientCallbacks Callbacks => this._callbacks ?? throw new InvalidOperationException("The client session is not initialized.");
 
     public HostInfo Info { get; private set; } = new HostInfo();

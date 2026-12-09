@@ -41,7 +41,7 @@ public static class TwainAuxHost
         finally
         {
             await dispatcher.DisposeAsync().ConfigureAwait(false);
-            await container.DisposeAsync().ConfigureAwait(false);
+            await container.DisposeContainerAsync().ConfigureAwait(false);
         }
     }
 
@@ -113,7 +113,7 @@ public static class TwainAuxHost
             }
 
             await dispatcher.DisposeAsync().ConfigureAwait(false);
-            await container.DisposeAsync().ConfigureAwait(false);
+            await container.DisposeContainerAsync().ConfigureAwait(false);
         }
     }
 }

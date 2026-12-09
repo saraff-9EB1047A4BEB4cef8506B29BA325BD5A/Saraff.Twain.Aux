@@ -46,6 +46,11 @@ internal static class Program
             return await ScanAsync(client, options);
         }
 
+        if (options.Command == "cameras")
+        {
+            return await ListCamerasAsync(client, options);
+        }
+
         var state = await client.GetStateAsync();
         Console.WriteLine("DSM open:          " + state.IsDsmOpen);
         Console.WriteLine("Source open:       " + state.IsSourceOpen);
@@ -173,6 +178,77 @@ internal static class Program
         }
     }
 
+    private static async Task<int> ListCamerasAsync(TwainAuxClient client, Options options)
+    {
+        await client.OpenDsmAsync();
+        try
+        {
+            try
+            {
+                await client.Host.SetDefaultSourceAsync(new SetSourceRequest { Index = options.Source }, default);
+                if (!await client.OpenDataSourceAsync())
+                {
+                    Console.Error.WriteLine("Failed to open data source " + options.Source + ".");
+                    return 3;
+                }
+            }
+            catch (Exception exception)
+            {
+                Console.Error.WriteLine("Source setup failed: " + exception.Message);
+                return 7;
+            }
+
+            try
+            {
+                if (!await client.IsFileSystemSupportedAsync())
+                {
+                    Console.WriteLine("File system: not supported by this source.");
+                    return 0;
+                }
+
+                await client.ChangeFileSystemDirectoryAsync("/");
+                var cameras = await client.GetFileSystemCamerasAsync();
+                Console.WriteLine("Cameras: " + cameras.Length);
+                foreach (var camera in cameras)
+                {
+                    Console.WriteLine("  " + camera.Path + " (type " + camera.FileType +
+                                      ", mask 0x" + camera.DeviceGroupMask.ToString("X") + ")");
+                }
+
+                if (cameras.Length == 0)
+                {
+                    return 0;
+                }
+
+                await client.ChangeFileSystemDirectoryAsync(cameras[0].Path);
+                var info = await client.GetFileSystemInfoAsync(cameras[0].Path);
+                if (info is not null)
+                {
+                    Console.WriteLine("Selected camera: " + info.Path +
+                                      " files=" + info.NumberOfFiles +
+                                      " free=" + info.FreeSpace);
+                }
+
+                var entries = await client.GetFileSystemEntriesAsync();
+                Console.WriteLine("Entries: " + entries.Length);
+                foreach (var entry in entries)
+                {
+                    Console.WriteLine("  " + entry.Path + " (" + entry.FileType + ", " + entry.Size + " bytes)");
+                }
+
+                return 0;
+            }
+            finally
+            {
+                await client.CloseDataSourceAsync();
+            }
+        }
+        finally
+        {
+            await client.CloseDsmAsync();
+        }
+    }
+
     private static void Save(TransferResult result, string path)
     {
         var directory = Path.GetDirectoryName(Path.GetFullPath(path));
@@ -212,6 +288,9 @@ internal static class Program
                     break;
                 case "--scan":
                     options.Command = "scan";
+                    break;
+                case "--cameras":
+                    options.Command = "cameras";
                     break;
                 case "--source":
                     options.Source = int.Parse(args[++index]);

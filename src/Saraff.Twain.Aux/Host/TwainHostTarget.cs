@@ -6,7 +6,7 @@ using Saraff.Twain.Aux.Threading;
 
 namespace Saraff.Twain.Aux.Host;
 
-internal sealed class TwainHostTarget : ITwainHost
+internal sealed class TwainHostTarget : ITwainHost, ITwainFileSystemHost
 {
     private readonly ITwainEngine _engine;
     private readonly StaDispatcher _dispatcher;
@@ -18,6 +18,10 @@ internal sealed class TwainHostTarget : ITwainHost
         this._dispatcher = dispatcher;
         this._options = options;
     }
+
+    private ITwainFileSystemEngine FileSystemEngine =>
+        this._engine as ITwainFileSystemEngine ??
+        throw new NotSupportedException("The TWAIN engine does not support the file system.");
 
     public Task<HostInfo> HelloAsync(HelloRequest request, CancellationToken cancellationToken)
     {
@@ -191,6 +195,62 @@ internal sealed class TwainHostTarget : ITwainHost
     {
         cancellationToken.ThrowIfCancellationRequested();
         return this._dispatcher.InvokeAsync(this._engine.GetState);
+    }
+
+    public Task<bool> IsFileSystemSupportedAsync(EmptyRequest request, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return this._dispatcher.InvokeAsync(() => this.FileSystemEngine.IsFileSystemSupported());
+    }
+
+    public Task<string> ChangeFileSystemDirectoryAsync(
+        ChangeFileSystemDirectoryRequest request,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return this._dispatcher.InvokeAsync(() => this.FileSystemEngine.ChangeFileSystemDirectory(request.Path));
+    }
+
+    public Task<FileSystemEntryDto?> GetFileSystemInfoAsync(
+        GetFileSystemInfoRequest request,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return this._dispatcher.InvokeAsync(() => this.FileSystemEngine.GetFileSystemInfo(request.Path));
+    }
+
+    public Task<FileSystemEntryDto?> GetFirstFileAsync(EmptyRequest request, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return this._dispatcher.InvokeAsync(() => this.FileSystemEngine.GetFirstFile());
+    }
+
+    public Task<FileSystemEntryDto?> GetNextFileAsync(EmptyRequest request, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return this._dispatcher.InvokeAsync(() => this.FileSystemEngine.GetNextFile());
+    }
+
+    public Task CloseFileSystemContextAsync(EmptyRequest request, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return this._dispatcher.InvokeAsync(() => this.FileSystemEngine.CloseFileSystemContext());
+    }
+
+    public Task<FileSystemEntryDto[]> GetFileSystemEntriesAsync(
+        EmptyRequest request,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return this._dispatcher.InvokeAsync(() => this.FileSystemEngine.GetFileSystemEntries());
+    }
+
+    public Task<FileSystemEntryDto[]> GetFileSystemCamerasAsync(
+        EmptyRequest request,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return this._dispatcher.InvokeAsync(() => this.FileSystemEngine.GetFileSystemCameras());
     }
 
     public Task ShutdownAsync(EmptyRequest request, CancellationToken cancellationToken)

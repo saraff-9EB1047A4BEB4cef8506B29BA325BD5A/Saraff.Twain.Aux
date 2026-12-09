@@ -51,6 +51,25 @@ The host can compress the output TIFF with built-in Saraff.Tiff codecs (NONE, PA
 
 External codecs implement Saraff.Tiff.Core.ITiffCompressionCodec. Copy plugin DLLs to the plugins directory next to the host executable (or set HostOptions.CodecPluginDirectory). They are registered in Saraff.IoC, resolved with constructor injection and appear in HostInfo.TiffCompressions without rebuilding the host. See CodecPluginLoaderTests/Saraff.Twain.Aux.TestCodecPlugin for a diagnostic sample and samples/Saraff.Twain.Aux.Sample.CodecPlugin for a standard JPEG codec built on BitMiracle.LibTiff.NET.
 
+## File system / camera checklist
+
+`DAT_FILESYSTEM` is optional and is usually exposed by camera or file-backed sources, not by
+flatbed scanners. With a suitable source open:
+
+```powershell
+dotnet run --project .\samples\Saraff.Twain.Aux.Sample.Client -- --cameras --source 0 .\artifacts\hosts
+```
+
+Verify:
+
+- `IsFileSystemSupportedAsync` returns `true` only after `OpenDataSourceAsync`.
+- `ChangeFileSystemDirectoryAsync("/")` returns the canonical directory name.
+- `GetFileSystemCamerasAsync` lists camera entries; `GetFileSystemEntriesAsync` closes the browse context.
+- `GetFirstFileAsync`/`GetNextFileAsync` walk entries and return `null` at the end; `CloseFileSystemContextAsync` is idempotent.
+- `GetFileSystemInfoAsync()` without a path works only while a browse context is active.
+- Closing the data source or starting an acquisition clears a leaked browse context.
+- A scanner source returns `IsSupported=false` without failing other operations.
+
 ## Scanner checklist
 
 Build the hosts first:
@@ -106,7 +125,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\test-service-impersonation.ps
 Expected result file content:
 
 ```
-OK protocol=2.0 bitness=x64 userSid=S-1-5-21-... dsmOpen=False
+OK protocol=2.4 bitness=x64 userSid=S-1-5-21-... dsmOpen=False
 ```
 
 `userSid` must be the interactive user's SID, not `S-1-5-18` (SYSTEM). The probe only performs a handshake/state request; add a scan to the probe for full service UI validation.

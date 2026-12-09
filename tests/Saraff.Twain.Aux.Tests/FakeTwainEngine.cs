@@ -4,12 +4,29 @@ using Saraff.Twain.Aux.Threading;
 
 namespace Saraff.Twain.Aux.Tests;
 
-internal class FakeTwainEngine : ITwainEngine
+internal class FakeTwainEngine : ITwainEngine, ITwainFileSystemEngine
 {
     protected readonly ITwainClientCallbacks _callbacks;
     protected readonly StaDispatcher _dispatcher;
+    private readonly FileSystemEntryDto[] _fileSystemEntries =
+    {
+        new FileSystemEntryDto
+        {
+            Path = "/camera",
+            FileType = FileSystemEntryType.Camera,
+            IsCamera = true,
+            DeviceGroupMask = 1
+        },
+        new FileSystemEntryDto
+        {
+            Path = "/image",
+            FileType = FileSystemEntryType.Image
+        }
+    };
+
     private bool _dsmOpen;
     private bool _sourceOpen;
+    private int _fileSystemIndex;
 
     public FakeTwainEngine(ITwainClientCallbacks callbacks, StaDispatcher dispatcher)
     {
@@ -21,6 +38,14 @@ internal class FakeTwainEngine : ITwainEngine
 
     public int AcquireCount { get; private set; }
 
+    public bool SupportsFileSystem { get; set; } = true;
+
+    public int FileSystemCloseCount { get; private set; }
+
+    public bool FileSystemContextActive { get; private set; }
+
+    public string FileSystemDirectory { get; private set; } = "/";
+
     public string? DsmPath { get; set; }
 
     public HostInfo GetHostInfo()
@@ -29,12 +54,13 @@ internal class FakeTwainEngine : ITwainEngine
         return new HostInfo
         {
             ProtocolVersion = AuxProtocol.Version,
-            AuxVersion = "2.0.0-test",
-            TwainPackageVersion = "1.0.34",
-            TwainAssemblyVersion = "1.0.33.756",
+            AuxVersion = "2.1.0-test",
+            TwainPackageVersion = "1.1.0",
+            TwainAssemblyVersion = "1.1.0.0",
             Bitness = IntPtr.Size == 8 ? "x64" : "x86",
             DsmPath = this.DsmPath,
-            Features = AuxFeatures.NativeTransfer | AuxFeatures.MemoryTransfer | AuxFeatures.MemoryTiff | AuxFeatures.MemoryMultipageTiff | AuxFeatures.FileTransfer | AuxFeatures.MemFile | AuxFeatures.DeviceEvent | AuxFeatures.DsmPath
+            Features = AuxFeatures.NativeTransfer | AuxFeatures.MemoryTransfer | AuxFeatures.MemoryTiff | AuxFeatures.MemoryMultipageTiff | AuxFeatures.FileTransfer | AuxFeatures.MemFile | AuxFeatures.DeviceEvent | AuxFeatures.DsmPath |
+                (this.SupportsFileSystem ? AuxFeatures.FileSystem : AuxFeatures.None)
         };
     }
 
@@ -205,6 +231,96 @@ internal class FakeTwainEngine : ITwainEngine
             ImageCount = 0,
             DsmPath = this.DsmPath
         };
+    }
+
+    public bool IsFileSystemSupported()
+    {
+        this.CheckThread();
+        return this.SupportsFileSystem;
+    }
+
+    public string ChangeFileSystemDirectory(string path)
+    {
+        this.CheckThread();
+        this.FileSystemDirectory = path;
+        return path;
+    }
+
+    public FileSystemEntryDto? GetFileSystemInfo(string? path)
+    {
+        this.CheckThread();
+        if (string.IsNullOrEmpty(path))
+        {
+            if (!this.FileSystemContextActive || this._fileSystemEntries.Length == 0)
+            {
+                throw new InvalidOperationException("No active file system context.");
+            }
+
+            return this._fileSystemEntries[Math.Min(this._fileSystemIndex, this._fileSystemEntries.Length - 1)];
+        }
+
+        return new FileSystemEntryDto
+        {
+            Path = path!,
+            FileType = FileSystemEntryType.Camera,
+            IsCamera = true,
+            DeviceGroupMask = 1
+        };
+    }
+
+    public FileSystemEntryDto? GetFirstFile()
+    {
+        this.CheckThread();
+        if (this._fileSystemEntries.Length == 0)
+        {
+            this.FileSystemContextActive = false;
+            return null;
+        }
+
+        this._fileSystemIndex = 0;
+        this.FileSystemContextActive = true;
+        return this._fileSystemEntries[0];
+    }
+
+    public FileSystemEntryDto? GetNextFile()
+    {
+        this.CheckThread();
+        if (!this.FileSystemContextActive)
+        {
+            throw new InvalidOperationException("No active file system context.");
+        }
+
+        this._fileSystemIndex++;
+        if (this._fileSystemIndex >= this._fileSystemEntries.Length)
+        {
+            return null;
+        }
+
+        return this._fileSystemEntries[this._fileSystemIndex];
+    }
+
+    public void CloseFileSystemContext()
+    {
+        this.CheckThread();
+        if (this.FileSystemContextActive)
+        {
+            this.FileSystemCloseCount++;
+            this.FileSystemContextActive = false;
+        }
+    }
+
+    public FileSystemEntryDto[] GetFileSystemEntries()
+    {
+        this.CheckThread();
+        this.FileSystemContextActive = false;
+        return this._fileSystemEntries.ToArray();
+    }
+
+    public FileSystemEntryDto[] GetFileSystemCameras()
+    {
+        this.CheckThread();
+        this.FileSystemContextActive = false;
+        return this._fileSystemEntries.Where(entry => entry.IsCamera).ToArray();
     }
 
     protected void CheckThread()

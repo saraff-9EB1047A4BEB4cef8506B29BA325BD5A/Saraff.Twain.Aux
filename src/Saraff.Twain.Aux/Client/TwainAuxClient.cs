@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Saraff.Twain.Aux.Composition;
 using Saraff.Twain.Aux.Contracts;
 using Saraff.Twain.Aux.Transport;
 
@@ -64,6 +65,8 @@ public sealed class TwainAuxClient : IAsyncDisposable
     }
 
     public ITwainHost Host => this._session.Host;
+
+    public ITwainFileSystemHost FileSystemHost => this._session.FileSystemHost;
 
     public TwainClientCallbacks Callbacks => this._session.Callbacks;
 
@@ -202,7 +205,7 @@ public sealed class TwainAuxClient : IAsyncDisposable
         catch
         {
             await session.DisposeAsync().ConfigureAwait(false);
-            await container.DisposeAsync().ConfigureAwait(false);
+            await container.DisposeContainerAsync().ConfigureAwait(false);
             throw;
         }
 
@@ -313,6 +316,75 @@ public sealed class TwainAuxClient : IAsyncDisposable
     public Task<HostState> GetStateAsync(CancellationToken cancellationToken = default)
         => this.Host.GetStateAsync(EmptyRequest.Instance, cancellationToken);
 
+    public Task<bool> IsFileSystemSupportedAsync(CancellationToken cancellationToken = default)
+    {
+        this.EnsureFileSystemFeature();
+        return this.FileSystemHost.IsFileSystemSupportedAsync(EmptyRequest.Instance, cancellationToken);
+    }
+
+    public Task<string> ChangeFileSystemDirectoryAsync(
+        string path,
+        CancellationToken cancellationToken = default)
+    {
+        this.EnsureFileSystemFeature();
+        if (path is null)
+        {
+            throw new ArgumentNullException(nameof(path));
+        }
+
+        return this.FileSystemHost.ChangeFileSystemDirectoryAsync(
+            new ChangeFileSystemDirectoryRequest { Path = path },
+            cancellationToken);
+    }
+
+    public Task<FileSystemEntryDto?> GetFileSystemInfoAsync(
+        string? path = null,
+        CancellationToken cancellationToken = default)
+    {
+        this.EnsureFileSystemFeature();
+        return this.FileSystemHost.GetFileSystemInfoAsync(
+            new GetFileSystemInfoRequest { Path = path },
+            cancellationToken);
+    }
+
+    public Task<FileSystemEntryDto?> GetFirstFileAsync(CancellationToken cancellationToken = default)
+    {
+        this.EnsureFileSystemFeature();
+        return this.FileSystemHost.GetFirstFileAsync(EmptyRequest.Instance, cancellationToken);
+    }
+
+    public Task<FileSystemEntryDto?> GetNextFileAsync(CancellationToken cancellationToken = default)
+    {
+        this.EnsureFileSystemFeature();
+        return this.FileSystemHost.GetNextFileAsync(EmptyRequest.Instance, cancellationToken);
+    }
+
+    public Task CloseFileSystemContextAsync(CancellationToken cancellationToken = default)
+    {
+        this.EnsureFileSystemFeature();
+        return this.FileSystemHost.CloseFileSystemContextAsync(EmptyRequest.Instance, cancellationToken);
+    }
+
+    public Task<FileSystemEntryDto[]> GetFileSystemEntriesAsync(CancellationToken cancellationToken = default)
+    {
+        this.EnsureFileSystemFeature();
+        return this.FileSystemHost.GetFileSystemEntriesAsync(EmptyRequest.Instance, cancellationToken);
+    }
+
+    public Task<FileSystemEntryDto[]> GetFileSystemCamerasAsync(CancellationToken cancellationToken = default)
+    {
+        this.EnsureFileSystemFeature();
+        return this.FileSystemHost.GetFileSystemCamerasAsync(EmptyRequest.Instance, cancellationToken);
+    }
+
+    private void EnsureFileSystemFeature()
+    {
+        if ((this.Info.Features & AuxFeatures.FileSystem) == 0)
+        {
+            throw new NotSupportedException("The host does not support the TWAIN file system.");
+        }
+    }
+
     public Task ShutdownAsync(CancellationToken cancellationToken = default)
         => this.Host.ShutdownAsync(EmptyRequest.Instance, cancellationToken);
 
@@ -324,6 +396,6 @@ public sealed class TwainAuxClient : IAsyncDisposable
         }
 
         await this._session.DisposeAsync().ConfigureAwait(false);
-        await this._container.DisposeAsync().ConfigureAwait(false);
+        await this._container.DisposeContainerAsync().ConfigureAwait(false);
     }
 }

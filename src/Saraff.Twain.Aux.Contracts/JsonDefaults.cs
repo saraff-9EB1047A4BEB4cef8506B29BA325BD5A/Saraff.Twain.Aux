@@ -15,6 +15,7 @@ public static class JsonDefaults
             PropertyNameCaseInsensitive = true
         };
 
+        options.Converters.Add(new AuxFeaturesJsonConverter());
         options.Converters.Add(new JsonStringEnumConverter());
         return options;
     }

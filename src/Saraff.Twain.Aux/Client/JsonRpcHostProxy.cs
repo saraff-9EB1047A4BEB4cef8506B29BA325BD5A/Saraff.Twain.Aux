@@ -5,7 +5,7 @@ using StreamJsonRpc;
 
 namespace Saraff.Twain.Aux.Client;
 
-internal sealed class JsonRpcHostProxy : Rpc.RpcProxyBase, ITwainHost
+internal sealed class JsonRpcHostProxy : Rpc.RpcProxyBase, ITwainHost, ITwainFileSystemHost
 {
     public JsonRpcHostProxy(JsonRpc rpc)
         : base(rpc)
@@ -95,6 +95,38 @@ internal sealed class JsonRpcHostProxy : Rpc.RpcProxyBase, ITwainHost
 
     public Task<HostState> GetStateAsync(EmptyRequest request, CancellationToken cancellationToken)
         => this.InvokeAsync<HostState>(nameof(ITwainHost.GetStateAsync), request, cancellationToken);
+
+    public Task<bool> IsFileSystemSupportedAsync(EmptyRequest request, CancellationToken cancellationToken)
+        => this.InvokeAsync<bool>(nameof(ITwainFileSystemHost.IsFileSystemSupportedAsync), request, cancellationToken);
+
+    public Task<string> ChangeFileSystemDirectoryAsync(
+        ChangeFileSystemDirectoryRequest request,
+        CancellationToken cancellationToken)
+        => this.InvokeAsync<string>(nameof(ITwainFileSystemHost.ChangeFileSystemDirectoryAsync), request, cancellationToken);
+
+    public Task<FileSystemEntryDto?> GetFileSystemInfoAsync(
+        GetFileSystemInfoRequest request,
+        CancellationToken cancellationToken)
+        => this.InvokeAsync<FileSystemEntryDto?>(nameof(ITwainFileSystemHost.GetFileSystemInfoAsync), request, cancellationToken);
+
+    public Task<FileSystemEntryDto?> GetFirstFileAsync(EmptyRequest request, CancellationToken cancellationToken)
+        => this.InvokeAsync<FileSystemEntryDto?>(nameof(ITwainFileSystemHost.GetFirstFileAsync), request, cancellationToken);
+
+    public Task<FileSystemEntryDto?> GetNextFileAsync(EmptyRequest request, CancellationToken cancellationToken)
+        => this.InvokeAsync<FileSystemEntryDto?>(nameof(ITwainFileSystemHost.GetNextFileAsync), request, cancellationToken);
+
+    public Task CloseFileSystemContextAsync(EmptyRequest request, CancellationToken cancellationToken)
+        => this.InvokeAsync(nameof(ITwainFileSystemHost.CloseFileSystemContextAsync), request, cancellationToken);
+
+    public Task<FileSystemEntryDto[]> GetFileSystemEntriesAsync(
+        EmptyRequest request,
+        CancellationToken cancellationToken)
+        => this.InvokeAsync<FileSystemEntryDto[]>(nameof(ITwainFileSystemHost.GetFileSystemEntriesAsync), request, cancellationToken);
+
+    public Task<FileSystemEntryDto[]> GetFileSystemCamerasAsync(
+        EmptyRequest request,
+        CancellationToken cancellationToken)
+        => this.InvokeAsync<FileSystemEntryDto[]>(nameof(ITwainFileSystemHost.GetFileSystemCamerasAsync), request, cancellationToken);
 
     public Task ShutdownAsync(EmptyRequest request, CancellationToken cancellationToken)
         => this.InvokeAsync(nameof(ITwainHost.ShutdownAsync), request, cancellationToken);

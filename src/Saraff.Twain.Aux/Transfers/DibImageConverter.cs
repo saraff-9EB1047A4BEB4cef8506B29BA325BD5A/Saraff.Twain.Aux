@@ -9,7 +9,7 @@ namespace Saraff.Twain.Aux.Transfers;
 
 /// <summary>
 /// Converts a packed DIB pointer (TW_IMAGEINFO native transfer) into a BMP stream.
-/// The built-in DibToImage/Tiff handlers in Saraff.Twain 1.0.34 are internal.
+/// The built-in DibToImage/Tiff handlers in Saraff.Twain 1.1.0 are internal.
 /// </summary>
 public static class DibImageConverter
 {

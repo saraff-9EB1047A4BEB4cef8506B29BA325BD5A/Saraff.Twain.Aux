@@ -40,8 +40,8 @@ No `NUGET_API_KEY` secret is needed. The workflow exchanges a GitHub OIDC token 
 2. Commit and push.
 3. Create and push a tag matching the version:
    ```powershell
-   git tag v2.0.0
-   git push origin v2.0.0
+   git tag v2.1.0
+   git push origin v2.1.0
    ```
 4. The workflow:
    - extracts the version from the tag (`v` prefix removed) or the manual input;
@@ -50,7 +50,9 @@ No `NUGET_API_KEY` secret is needed. The workflow exchanges a GitHub OIDC token 
    - obtains a short-lived key with `NuGet/login@v1`;
    - pushes `Saraff.Twain.Aux.Contracts` and `Saraff.Twain.Aux` with `--skip-duplicate`.
 
-Manual run: **Actions → Publish to NuGet → Run workflow**, enter the version (for example `2.0.0`).
+`Saraff.Twain` is strong-named and `1.1.0` uses assembly version `1.1.0.0` (previously `1.0.33.756`). Deploy host folders wholesale with the matching `Saraff.Twain.dll`; for net48, regenerate binding redirects to `1.1.0.0`.
+
+Manual run: **Actions → Publish to NuGet → Run workflow**, enter the version (for example `2.1.0`).
 
 ## 4. Troubleshooting
 

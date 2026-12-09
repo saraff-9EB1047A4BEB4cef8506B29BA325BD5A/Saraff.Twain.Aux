@@ -26,7 +26,7 @@ public sealed class HostInfo
 
     public string AuxVersion { get; set; } = "0.0.0";
 
-    public string TwainPackageVersion { get; set; } = "1.0.34";
+    public string TwainPackageVersion { get; set; } = "1.1.0";
 
     public string TwainAssemblyVersion { get; set; } = string.Empty;
 

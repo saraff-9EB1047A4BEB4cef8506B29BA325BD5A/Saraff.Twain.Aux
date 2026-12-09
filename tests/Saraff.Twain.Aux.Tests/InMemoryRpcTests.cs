@@ -37,7 +37,7 @@ public sealed class InMemoryRpcTests
         try
         {
             Assert.Equal(AuxProtocol.Version, client.Info.ProtocolVersion);
-            Assert.Equal("1.0.34", client.Info.TwainPackageVersion);
+            Assert.Equal("1.1.0", client.Info.TwainPackageVersion);
             Assert.True((client.Info.Features & AuxFeatures.NativeTransfer) != 0);
 
             await client.OpenDsmAsync();

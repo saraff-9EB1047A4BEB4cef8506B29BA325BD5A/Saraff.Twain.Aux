@@ -1,6 +1,6 @@
-# Saraff.Twain.Aux 2.0
+# Saraff.Twain.Aux 2.1
 
-Out-of-process bridge for [Saraff.Twain.NET](https://www.nuget.org/packages/Saraff.Twain) based on **StreamJsonRpc**, **Saraff.IoC** and **Saraff.Twain 1.0.34**.
+Out-of-process bridge for [Saraff.Twain.NET](https://www.nuget.org/packages/Saraff.Twain) based on **StreamJsonRpc**, **Saraff.IoC** and **Saraff.Twain 1.1.0**.
 
 A small `Host` executable owns the real `Twain32` object on a dedicated STA thread and exposes it to any client process over stdin/stdout JSON-RPC. This avoids TWAIN/DSM problems inside 64-bit, service, IIS or web processes.
 
@@ -17,22 +17,29 @@ Implemented:
 - Custom `BmpImageHandler`/`TiffImageHandler` for `IStreamProvider`/`IImageHandler` extension points.
 - `SetPalette`/`ResetPalette`, `ShowUI`, `ParentWindowDto` (`Host`/`Desktop`/`Handle`).
 - Extended image info (`ExtImageInfo`) and a best-effort `CancelAcquireAsync`.
+- TWAIN `DG_CONTROL / DAT_FILESYSTEM` access: camera enumeration, directory changes, entry browsing and file-system info.
 - Async-first client API and obsolete `TwainAuxClientSync` facade.
 - Interactive-user host launch (`CreateProcessAsUser`) for services/non-interactive processes.
 - `ITwainHost`/`ITwainClientCallbacks` wire contracts and fake-engine tests.
 
-Validated locally against the virtual Saraff Screen DS: native BMP, memory, MemoryTiff (NONE/LZW/DEFLATE), MemoryMultipageTiff and file transfers (1920x1080, 24 bpp). MemFile is unsupported by that source. Multi-page TIFF and external codec plugins are covered by tests. x86 TWAIN 1.x/2.x acquisition is verified by scripts/test-x86-twain-modes.ps1. Physical scanner multi-page, real cross-user ACL, palette/UI validation remain.
+Validated locally against the virtual Saraff Screen DS: native BMP, memory, MemoryTiff (NONE/LZW/DEFLATE), MemoryMultipageTiff and file transfers (1920x1080, 24 bpp). MemFile is unsupported by that source. Multi-page TIFF and external codec plugins are covered by tests. x86 TWAIN 1.x/2.x acquisition is verified by scripts/test-x86-twain-modes.ps1. File-system/camera calls are covered by the in-memory protocol tests; validation against a real `DAT_FILESYSTEM` source remains. Physical scanner multi-page, real cross-user ACL, palette/UI validation remain.
 
 ## Requirements
 
 - Windows.
 - .NET Framework 4.8 or .NET 8 (`net8.0-windows`).
-- Saraff.Twain 1.0.34, Saraff.IoC 2.0.0, Saraff.Tiff 2.1.0.
+- Saraff.Twain 1.1.0, Saraff.IoC 2.0.0, Saraff.Tiff 2.1.0.
 - Host and client must use the same `Saraff.Twain.Aux.Contracts` protocol version.
+
+### Saraff.Twain assembly update
+
+`Saraff.Twain` is strong-named. Version `1.1.0` ships assembly version `1.1.0.0` (the `1.0.34` package used `1.0.33.756`). Replace host deployment folders wholesale with the matching `Saraff.Twain.dll`; do not mix the new Aux/host binaries with an older Saraff.Twain assembly. net48 consumers must regenerate binding redirects for `1.1.0.0`.
 
 ### net48 and Saraff.IoC
 
 Saraff.IoC 2.0.0 ships a legacy `net40` asset, which NuGet selects for `net48` by default. That asset does not support the new registration/scopes API. The package ships `buildTransitive/Saraff.Twain.Aux.targets`, which injects the netstandard2.0 Saraff.IoC assembly for `net48` consumers. A normal `PackageReference Include="Saraff.Twain.Aux"` works; the source projects use the same workaround.
+
+If a `Saraff.IoC` 2.0.0 assembly is also installed in the GAC, the GAC copy can shadow the netstandard2.0 asset. The `net48` host uses the synchronous `ServiceContainer.Dispose()` path to remain compatible with that case.
 
 ## Projects
 
@@ -54,7 +61,7 @@ private static void Main()
 {
     TwainAuxHost.RunAsync(new HostOptions
     {
-        TwainPackageVersion = "1.0.34"
+        TwainPackageVersion = "1.1.0"
     }).GetAwaiter().GetResult();
 }
 ```
@@ -121,6 +128,46 @@ Then point `TwainAuxClientOptions.HostPath` to the `artifacts\hosts` directory; 
 - **MemFile**: chunks are concatenated and saved to a file in the session transfer directory; the result also exposes the bytes/image.
 - **File**: client proposes a path inside its session directory; host validates the path (`FileTransferPolicy`), writes the file and reports it; client reads/deletes it.
 
+## File system (cameras)
+
+`Saraff.Twain 1.1.0` exposes `Twain32.FileSystem`, backed by `DG_CONTROL / DAT_FILESYSTEM`.
+The host exposes it through `ITwainFileSystemHost`; most scanners return `IsSupported=false`,
+so check support after opening the data source. Camera and file devices can change
+directories and enumerate entries.
+
+```csharp
+await client.OpenDsmAsync();
+await client.Host.SetDefaultSourceAsync(new SetSourceRequest { Index = 0 }, default);
+await client.OpenDataSourceAsync();
+
+if (await client.IsFileSystemSupportedAsync())
+{
+    await client.ChangeFileSystemDirectoryAsync("/");
+
+    var cameras = await client.GetFileSystemCamerasAsync();
+    foreach (var camera in cameras)
+    {
+        Console.WriteLine(camera.Path + " mask=0x" + camera.DeviceGroupMask.ToString("X"));
+    }
+
+    if (cameras.Length > 0)
+    {
+        await client.ChangeFileSystemDirectoryAsync(cameras[0].Path);
+        var info = await client.GetFileSystemInfoAsync(cameras[0].Path);
+        var entries = await client.GetFileSystemEntriesAsync();
+    }
+}
+```
+
+The browse context is state on the host. `GetFileSystemEntriesAsync` and
+`GetFileSystemCamerasAsync` fully enumerate and close the context automatically. For manual
+enumeration use `GetFirstFileAsync` / `GetNextFileAsync` and finish with
+`CloseFileSystemContextAsync`; the host also performs a best-effort close before
+`CloseDataSourceAsync`, `CloseDsmAsync` and `AcquireAsync`.
+
+`GetFileSystemInfoAsync()` without a path requires an active browse context and can throw a
+TWAIN sequence error otherwise. Pass a path to query an entry without enumerating.
+
 ## TIFF compression
 
 Host-side compression is available for `MemoryTiff` and `MemoryMultipageTiff`. The host reports supported codecs in `HostInfo.TiffCompressions` (built-in `NONE`, `PACKBITS`, `LZW`, `ADOBE_DEFLATE`, `DEFLATE`, plus external plugins).
@@ -159,11 +206,11 @@ Native transfer converts a packed DIB to BMP (`BmpImageHandler`) or TIFF (`TiffI
 
 ## Cancellation
 
-`CancelAcquireAsync` sets an engine flag and is delivered through the next transfer event (`XferDone`, `MemXfer`, `SetupFileXfer`, ...). Saraff.Twain 1.0.34 does not expose a thread-agnostic cancel API, so an already-open modal DSM UI may need to be closed by the user.
+`CancelAcquireAsync` sets an engine flag and is delivered through the next transfer event (`XferDone`, `MemXfer`, `SetupFileXfer`, ...). Saraff.Twain 1.1.0 does not expose a thread-agnostic cancel API, so an already-open modal DSM UI may need to be closed by the user.
 
 ## Threading
 
-Saraff.Twain 1.0.34 enforces that every TWAIN operation runs on the thread that performed the first operation. The host routes all RPC methods through `StaDispatcher`; callbacks use `RunNestedUntil` so a client can call back into the host from an event handler. Do not call `Twain32` from the JSON-RPC thread.
+Saraff.Twain 1.1.0 enforces that every TWAIN operation runs on the thread that performed the first operation. The host routes all RPC methods through `StaDispatcher`; callbacks use `RunNestedUntil` so a client can call back into the host from an event handler. Do not call `Twain32` from the JSON-RPC thread.
 
 ## Build and test
 

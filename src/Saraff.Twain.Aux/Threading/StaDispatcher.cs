@@ -9,7 +9,7 @@ namespace Saraff.Twain.Aux.Threading;
 
 /// <summary>
 /// Single-threaded STA dispatcher with a WinForms message pump and nested pumping support.
-/// Saraff.Twain 1.0.34 enforces that every TWAIN operation runs on the thread that performed
+/// Saraff.Twain 1.1.0 enforces that every TWAIN operation runs on the thread that performed
 /// the first operation, so all host-side engine calls must go through this class.
 /// </summary>
 public sealed class StaDispatcher : IAsyncDisposable

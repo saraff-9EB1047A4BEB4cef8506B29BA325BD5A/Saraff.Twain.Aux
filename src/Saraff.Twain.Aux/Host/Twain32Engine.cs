@@ -22,7 +22,7 @@ namespace Saraff.Twain.Aux.Host;
 /// <summary>
 /// Real TWAIN engine. All members must be invoked on the STA dispatcher thread.
 /// </summary>
-public sealed class Twain32Engine : ITwainEngine, IDisposable
+public sealed class Twain32Engine : ITwainEngine, ITwainFileSystemEngine, IDisposable
 {
     private readonly Twain32 _twain;
     private readonly HostOptions _options;
@@ -110,13 +110,13 @@ public sealed class Twain32Engine : ITwainEngine, IDisposable
         return new HostInfo
         {
             ProtocolVersion = AuxProtocol.Version,
-            AuxVersion = typeof(Twain32Engine).Assembly.GetName().Version?.ToString() ?? "2.0.0",
+            AuxVersion = typeof(Twain32Engine).Assembly.GetName().Version?.ToString() ?? "2.1.0",
             TwainPackageVersion = this._options.TwainPackageVersion,
             TwainAssemblyVersion = typeof(Twain32).Assembly.GetName().Version?.ToString() ?? string.Empty,
             Bitness = IntPtr.Size == 8 ? "x64" : "x86",
             UserSid = sid,
             DsmPath = this._twain.DsmPath,
-            Features = AuxFeatures.NativeTransfer | AuxFeatures.MemoryTransfer | AuxFeatures.MemoryTiff | AuxFeatures.MemoryMultipageTiff | AuxFeatures.FileTransfer | AuxFeatures.MemFile | AuxFeatures.DeviceEvent | AuxFeatures.DsmPath | AuxFeatures.TiffCompression,
+            Features = AuxFeatures.NativeTransfer | AuxFeatures.MemoryTransfer | AuxFeatures.MemoryTiff | AuxFeatures.MemoryMultipageTiff | AuxFeatures.FileTransfer | AuxFeatures.MemFile | AuxFeatures.DeviceEvent | AuxFeatures.DsmPath | AuxFeatures.TiffCompression | AuxFeatures.FileSystem,
             TiffCompressions = this._compressionService.GetSupported().ToArray()
         };
     }
@@ -128,6 +128,7 @@ public sealed class Twain32Engine : ITwainEngine, IDisposable
 
     public void CloseDsm()
     {
+        this.TryCloseFileSystemContext();
         this._twain.CloseDSM();
         this._dsmOpen = false;
         this._sourceOpen = false;
@@ -165,6 +166,7 @@ public sealed class Twain32Engine : ITwainEngine, IDisposable
 
     public bool CloseDataSource()
     {
+        this.TryCloseFileSystemContext();
         var result = this._twain.CloseDataSource();
         this._sourceOpen = false;
         return result;
@@ -288,6 +290,8 @@ public sealed class Twain32Engine : ITwainEngine, IDisposable
             request.Transfer?.TransferDirectory,
             this._options.TransferDirectory,
             request.Transfer?.ClientUserSid);
+
+        this.TryCloseFileSystemContext();
 
         if (request.Mode != TransferMode.Auto)
         {
@@ -427,6 +431,44 @@ public sealed class Twain32Engine : ITwainEngine, IDisposable
         DsmPath = this._twain.DsmPath
     };
 
+    public bool IsFileSystemSupported() => this._twain.FileSystem.IsSupported;
+
+    public string ChangeFileSystemDirectory(string path)
+    {
+        if (path is null)
+        {
+            throw new ArgumentNullException(nameof(path));
+        }
+
+        return this._twain.FileSystem.ChangeDirectory(path);
+    }
+
+    public FileSystemEntryDto? GetFileSystemInfo(string? path)
+    {
+        var entry = this._twain.FileSystem.GetInfo(path);
+        return MapFileSystemEntry(entry);
+    }
+
+    public FileSystemEntryDto? GetFirstFile()
+    {
+        var entry = this._twain.FileSystem.GetFirstFile();
+        return entry is null ? null : MapFileSystemEntry(entry);
+    }
+
+    public FileSystemEntryDto? GetNextFile()
+    {
+        var entry = this._twain.FileSystem.GetNextFile();
+        return entry is null ? null : MapFileSystemEntry(entry);
+    }
+
+    public void CloseFileSystemContext() => this._twain.FileSystem.CloseContext();
+
+    public FileSystemEntryDto[] GetFileSystemEntries()
+        => this._twain.FileSystem.GetEntries().Select(MapFileSystemEntry).ToArray();
+
+    public FileSystemEntryDto[] GetFileSystemCameras()
+        => this._twain.FileSystem.GetCameras().Select(MapFileSystemEntry).ToArray();
+
     public void Dispose()
     {
         if (Interlocked.Increment(ref this._disposed) != 1)
@@ -434,6 +476,7 @@ public sealed class Twain32Engine : ITwainEngine, IDisposable
             return;
         }
 
+        this.TryCloseFileSystemContext();
         this._twain.TwainStateChanged -= this.OnTwainStateChanged;
         this._twain.XferDone -= this.OnXferDone;
         this._twain.EndXfer -= this.OnEndXfer;
@@ -1117,6 +1160,46 @@ public sealed class Twain32Engine : ITwainEngine, IDisposable
             return null;
         }
     }
+
+    private void TryCloseFileSystemContext()
+    {
+        try
+        {
+            this._twain.FileSystem.CloseContext();
+        }
+        catch (Exception exception)
+        {
+            Trace.TraceWarning("Saraff.Twain.Aux: file system context cleanup failed: " + exception.Message);
+        }
+    }
+
+    private static FileSystemEntryDto MapFileSystemEntry(TwainFileSystemEntry entry) => new FileSystemEntryDto
+    {
+        Path = entry.Path,
+        FileType = MapFileSystemEntryType(entry.FileType),
+        IsCamera = entry.IsCamera,
+        Size = entry.Size,
+        FreeSpace = entry.FreeSpace,
+        NewImageSize = entry.NewImageSize,
+        NumberOfFiles = entry.NumberOfFiles,
+        NumberOfSnippets = entry.NumberOfSnippets,
+        DeviceGroupMask = entry.DeviceGroupMask,
+        CreateTimeDate = entry.CreateTimeDate,
+        ModifiedTimeDate = entry.ModifiedTimeDate
+    };
+
+    private static FileSystemEntryType MapFileSystemEntryType(TwainFileType fileType) => fileType switch
+    {
+        TwainFileType.Camera => FileSystemEntryType.Camera,
+        TwainFileType.CameraTop => FileSystemEntryType.CameraTop,
+        TwainFileType.CameraBottom => FileSystemEntryType.CameraBottom,
+        TwainFileType.CameraPreview => FileSystemEntryType.CameraPreview,
+        TwainFileType.Domain => FileSystemEntryType.Domain,
+        TwainFileType.Host => FileSystemEntryType.Host,
+        TwainFileType.Directory => FileSystemEntryType.Directory,
+        TwainFileType.Image => FileSystemEntryType.Image,
+        _ => FileSystemEntryType.Unknown
+    };
 
     private static ExtImageInfoDto[] MapExtImageInfo(Twain32.ExtImageInfo? info)
     {

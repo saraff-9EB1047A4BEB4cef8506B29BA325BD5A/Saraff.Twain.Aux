@@ -75,6 +75,30 @@ public sealed class TwainAuxClientSync
     public HostState GetState()
         => this._client.GetStateAsync(CancellationToken.None).GetAwaiter().GetResult();
 
+    public bool IsFileSystemSupported()
+        => this._client.IsFileSystemSupportedAsync(CancellationToken.None).GetAwaiter().GetResult();
+
+    public string ChangeFileSystemDirectory(string path)
+        => this._client.ChangeFileSystemDirectoryAsync(path, CancellationToken.None).GetAwaiter().GetResult();
+
+    public FileSystemEntryDto? GetFileSystemInfo(string? path = null)
+        => this._client.GetFileSystemInfoAsync(path, CancellationToken.None).GetAwaiter().GetResult();
+
+    public FileSystemEntryDto? GetFirstFile()
+        => this._client.GetFirstFileAsync(CancellationToken.None).GetAwaiter().GetResult();
+
+    public FileSystemEntryDto? GetNextFile()
+        => this._client.GetNextFileAsync(CancellationToken.None).GetAwaiter().GetResult();
+
+    public void CloseFileSystemContext()
+        => this._client.CloseFileSystemContextAsync(CancellationToken.None).GetAwaiter().GetResult();
+
+    public FileSystemEntryDto[] GetFileSystemEntries()
+        => this._client.GetFileSystemEntriesAsync(CancellationToken.None).GetAwaiter().GetResult();
+
+    public FileSystemEntryDto[] GetFileSystemCameras()
+        => this._client.GetFileSystemCamerasAsync(CancellationToken.None).GetAwaiter().GetResult();
+
     public void Shutdown()
         => this._client.ShutdownAsync(CancellationToken.None).GetAwaiter().GetResult();
 }

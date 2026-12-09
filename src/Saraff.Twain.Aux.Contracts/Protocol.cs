@@ -1,11 +1,12 @@
 using System;
+using System.Text.Json.Serialization;
 
 namespace Saraff.Twain.Aux.Contracts;
 
 public static class AuxProtocol
 {
     public const int Major = 2;
-    public const int Minor = 3;
+    public const int Minor = 4;
 
     public static string Version => Major + "." + Minor;
 }
@@ -75,6 +76,7 @@ public enum LogLevel
 }
 
 [Flags]
+[JsonConverter(typeof(AuxFeaturesJsonConverter))]
 public enum AuxFeatures
 {
     None = 0,
@@ -86,5 +88,6 @@ public enum AuxFeatures
     DsmPath = 32,
     MemoryTiff = 64,
     MemoryMultipageTiff = 128,
-    TiffCompression = 256
+    TiffCompression = 256,
+    FileSystem = 512
 }

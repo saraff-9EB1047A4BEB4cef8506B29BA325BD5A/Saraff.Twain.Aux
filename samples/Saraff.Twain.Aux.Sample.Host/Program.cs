@@ -10,7 +10,7 @@ internal static class Program
     {
         var options = new HostOptions
         {
-            TwainPackageVersion = "1.0.34"
+            TwainPackageVersion = "1.1.0"
         };
 
         TwainAuxHost.RunAsync(options, configure: null, CancellationToken.None)
