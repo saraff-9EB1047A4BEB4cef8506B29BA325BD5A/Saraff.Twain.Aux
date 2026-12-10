@@ -19,6 +19,7 @@ public sealed class StaDispatcher : IAsyncDisposable
     private Thread? _thread;
     private volatile bool _running;
     private int _disposed;
+    private WindowsFormsSynchronizationContext? _syncContext;
 
     public bool IsCurrent => Thread.CurrentThread == this._thread;
 
@@ -124,6 +125,7 @@ public sealed class StaDispatcher : IAsyncDisposable
 
             if (this._queue.TryTake(out var work, 10))
             {
+                this.EnsureSynchronizationContext();
                 work().GetAwaiter().GetResult();
             }
             else
@@ -157,6 +159,7 @@ public sealed class StaDispatcher : IAsyncDisposable
     private void Run()
     {
         this._running = true;
+        this.EnsureSynchronizationContext();
 
         while (this._running)
         {
@@ -166,6 +169,7 @@ public sealed class StaDispatcher : IAsyncDisposable
             {
                 try
                 {
+                    this.EnsureSynchronizationContext();
                     work().GetAwaiter().GetResult();
                 }
                 catch (Exception exception)
@@ -178,5 +182,20 @@ public sealed class StaDispatcher : IAsyncDisposable
                 Thread.Sleep(1);
             }
         }
+    }
+
+    private void EnsureSynchronizationContext()
+    {
+        if (SynchronizationContext.Current is WindowsFormsSynchronizationContext)
+        {
+            return;
+        }
+
+        // Application.Run inside Twain32.Acquire installs and restores its own
+        // context. The DirectX DS captures SynchronizationContext.Current in
+        // OnEnableDS to marshal preview frames back to the TWAIN thread; after a
+        // snapshot acquisition the previous restore can leave it null.
+        this._syncContext ??= new WindowsFormsSynchronizationContext();
+        SynchronizationContext.SetSynchronizationContext(this._syncContext);
     }
 }

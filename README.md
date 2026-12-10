@@ -97,6 +97,18 @@ await client.AcquireAsync(new AcquireRequest
 
 `TwainAuxClient.LastTransfer` contains the automatically assembled result. `TwainAuxClient.Sync` is a blocking compatibility facade (`[Obsolete]`).
 
+`Host.SetDefaultSourceAsync` selects the identity that the following `OpenDataSourceAsync`
+opens: the host assigns `Twain32.SourceIndex` and then best-effort updates the DSM default.
+Numeric capability names such as `"36866"` are accepted for vendor capabilities; an
+untyped numeric capability value is sent as TWAIN `TWTY_INT32`.
+
+`StaDispatcher` re-installs its `WindowsFormsSynchronizationContext` before every work item.
+The DirectX DS captures `SynchronizationContext.Current` in `OnEnableDS` and uses it to post
+preview frames back to the TWAIN thread. `Application.Run` inside `Twain32.Acquire` can
+restore a null context after a snapshot acquisition; without the re-install, a following
+Video acquisition posts frames from the DirectShow thread and fails with
+"TWAIN operations must be performed on the same thread".
+
 ## Service / impersonation
 
 `TwainAuxClientOptions.LaunchMode` controls host launch:

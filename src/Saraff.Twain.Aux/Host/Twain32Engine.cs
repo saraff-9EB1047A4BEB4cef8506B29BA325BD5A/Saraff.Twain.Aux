@@ -154,7 +154,20 @@ public sealed class Twain32Engine : ITwainEngine, ITwainFileSystemEngine, IDispo
 
     public int GetDefaultSource() => this._twain.GetDefaultSource();
 
-    public void SetDefaultSource(int index) => this._twain.SetDefaultSource(index);
+    public void SetDefaultSource(int index)
+    {
+        // OpenDataSource opens the identity stored in Twain32.SourceIndex. The DSM
+        // MSG_SET only changes the persistent default and does not update that field.
+        this._twain.SourceIndex = index;
+        try
+        {
+            this._twain.SetDefaultSource(index);
+        }
+        catch (TwainException)
+        {
+            // Some DSMs do not allow changing the persistent default source.
+        }
+    }
 
     public bool SelectSource() => this._twain.SelectSource();
 

@@ -195,7 +195,7 @@ internal static class CapabilityValueMapper
 
         return expectedType is not null
             ? ConvertValue(value.IntValue ?? 0, expectedType)
-            : value.IntValue ?? 0;
+            : (int)(value.IntValue ?? 0);
     }
 
     private static object ConvertValue(object value, Type targetType)
